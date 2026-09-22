@@ -258,7 +258,10 @@ describe('streamChatComplete（agent 式流式）', () => {
   })
 
   it('请求体带 stream: true 且携带 extraHeaders', async () => {
-    const fetchMock = vi.fn(async () => sseResponse(['data: [DONE]\n\n']))
+    // 桩里必须有真实正文：空正文自 2026-09-22 起按失败抛出（见闸门口径回归）
+    const fetchMock = vi.fn(async () =>
+      sseResponse(['data: {"choices":[{"delta":{"content":"正文"}}]}\n\n', 'data: [DONE]\n\n']),
+    )
     vi.mocked(fetch).mockImplementation(fetchMock)
     await streamChatComplete(
       { ...CONFIG, extraHeaders: { 'anthropic-dangerous-direct-browser-access': 'true' } },
@@ -480,5 +483,114 @@ describe('streamChatComplete 空闲超时（P0 止血）', () => {
         retryDelaysMs: [0, 0],
       }),
     ).rejects.toThrow('请求过于频繁')
+  })
+})
+
+describe('streamChatComplete 闸门口径（2026-09-22 回归：OpenRouter 排队注释）', () => {
+  /** 造一个「按 chunks 吐、吐完永久挂起」的响应桩 */
+  function chunkedStream(chunks: readonly string[]): Response {
+    const encoder = new TextEncoder()
+    let index = 0
+    return {
+      ok: true,
+      status: 200,
+      body: {
+        getReader: () => ({
+          read: () =>
+            index < chunks.length
+              ? Promise.resolve({ done: false, value: encoder.encode(chunks[index++]) })
+              : new Promise<{ done: boolean; value?: Uint8Array }>(() => {}),
+          releaseLock: () => {},
+        }),
+      },
+    } as unknown as Response
+  }
+
+  it('keep-alive 注释行不断到达也无法顶掉闸门 → 排队超时明确报错', async () => {
+    const encoder = new TextEncoder()
+    vi.mocked(fetch).mockImplementation(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          body: {
+            getReader: () => ({
+              // 每 5ms 一条注释行（远快于排队闸门 40ms）：旧实现下闸门被无限推迟、
+              // 请求永不失败，界面永久停在「AI 解读中…」
+              read: () =>
+                new Promise<{ done: boolean; value?: Uint8Array }>((resolve) => {
+                  setTimeout(
+                    () => resolve({ done: false, value: encoder.encode(': OPENROUTER PROCESSING\n\n') }),
+                    5,
+                  )
+                }),
+              releaseLock: () => {},
+            }),
+          },
+        }) as unknown as Response,
+    )
+    await expect(
+      streamChatComplete(CONFIG, {
+        system: '',
+        user: '',
+        maxTokens: 1,
+        temperature: 0,
+        // 关掉重试：本例只验证排队超时会被触发
+        retryDelaysMs: [],
+        streamTimeoutsMs: { first: 1_000, queue: 40, idle: 40 },
+      }),
+    ).rejects.toThrow('迟迟没有开始输出')
+  })
+
+  it('finish_reason=length 且无正文 → 报错而不是静默返回空串', async () => {
+    vi.mocked(fetch).mockImplementation(async () =>
+      chunkedStream([
+        'data: {"choices":[{"delta":{"role":"assistant","reasoning":"先想"},"finish_reason":"length"}]}\n\n',
+        'data: [DONE]\n\n',
+      ]),
+    )
+    // 旧实现返回 { content: '' } 当成功：上层进 done 态且不写缓存，
+    // 界面停在「正在生成…」——表现为「点了没反应」
+    await expect(
+      streamChatComplete(CONFIG, {
+        system: '',
+        user: '',
+        maxTokens: 1,
+        temperature: 0,
+        retryDelaysMs: [],
+      }),
+    ).rejects.toThrow('正文为空')
+  })
+
+  it('只收到思考过程后静默超时 → 报错而不是静默成功', async () => {
+    vi.mocked(fetch).mockImplementation(async () =>
+      chunkedStream(['data: {"choices":[{"delta":{"reasoning_content":"盘算中"}}]}\n\n']),
+    )
+    await expect(
+      streamChatComplete(CONFIG, {
+        system: '',
+        user: '',
+        maxTokens: 1,
+        temperature: 0,
+        retryDelaysMs: [],
+        streamTimeoutsMs: { first: 200, queue: 200, idle: 10 },
+      }),
+    ).rejects.toThrow('只收到思考过程')
+  })
+
+  it('已产出正文 + 闸门超时 → 仍保留已收到部分（不因新增排队闸门而改变）', async () => {
+    vi.mocked(fetch).mockImplementation(async () =>
+      chunkedStream(['data: {"choices":[{"delta":{"content":"部分正文"}}]}\n\n']),
+    )
+    await expect(
+      streamChatComplete(CONFIG, {
+        system: '',
+        user: '',
+        maxTokens: 1,
+        temperature: 0,
+        retryDelaysMs: [],
+        streamTimeoutsMs: { first: 200, queue: 200, idle: 10 },
+      }),
+    ).resolves.toMatchObject({ content: '部分正文' })
   })
 })

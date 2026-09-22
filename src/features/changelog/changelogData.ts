@@ -20,6 +20,15 @@ export interface ChangelogEntry {
 /** 版本更新日志（倒序：最新在前）。 */
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '2.93.2',
+    date: '2026-09-22',
+    features: [
+      '修复 AI 解读可能一直停在「生成中」：服务商排队时发来的连接保活信号此前会让等待永不超时，现在排队过久会明确提示并给出可重试的原因',
+      '修复模型只返回思考过程、没有正文时界面停在「正在生成…」且没有任何提示的问题，现改为明确报错（并建议换非思考模型）',
+      '错误日志不再记录与操作无关的 Service Worker 更新检查失败（网络抖动导致的噪音）；AI 调用失败现在会记入错误日志，便于排查',
+    ],
+  },
+  {
     version: '2.93.1',
     date: '2026-09-16',
     features: [

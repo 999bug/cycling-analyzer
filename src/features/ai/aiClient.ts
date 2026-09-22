@@ -19,6 +19,7 @@
 
 /** 单次请求超时（毫秒）：文案生成是小请求，30 秒足够覆盖慢模型 */
 import { hostOf, logAiDebug } from '@/features/ai/aiDebugLog'
+import { logError } from '@/features/logging/errorLog'
 
 const REQUEST_TIMEOUT_MS = 30_000
 
@@ -28,6 +29,16 @@ const REQUEST_TIMEOUT_MS = 30_000
  * ——旧实现无任何总超时，服务端静默时 UI 会永久停在「正在生成」。
  */
 const STREAM_FIRST_BYTE_TIMEOUT_MS = 15_000
+
+/**
+ * 流式排队等待上限（毫秒）：已收到服务端字节、但迟迟没有真实数据时终止。
+ *
+ * OpenRouter 等聚合平台在排队/过载期间会持续发 `: OPENROUTER PROCESSING`
+ * 注释行——注释只证明连接活着，**不代表模型开始输出**。旧实现把「收到任意
+ * 字节」当作活跃并不断重置闸门，于是注释行能把两道闸门无限顶掉：2026-09-22
+ * 实测注释每 0.8 秒一条时请求 6 秒后仍 pending，界面永久停在「AI 解读中…」。
+ */
+const STREAM_QUEUE_TIMEOUT_MS = 60_000
 
 /** 流式静默超时（毫秒）：已开始输出但长时间无新字节（连接假死） */
 const STREAM_IDLE_TIMEOUT_MS = 20_000
@@ -74,10 +85,12 @@ export interface ChatCompleteOptions {
   timeoutMs?: number
 
   /**
-   * 流式空闲超时覆盖（缺省走模块常量）：`first` 首字节、`idle` 静默。
-   * 个别供应商建连耗时差异大，允许调用方按需收紧或放宽；测试也据此跳过真实等待。
+   * 流式闸门覆盖（缺省走模块常量）：`first` 首字节（完全没字节）、
+   * `queue` 排队（只收到 keep-alive 注释、没有真实数据）、`idle` 静默
+   * （已开始输出后无新数据）。个别供应商建连与排队耗时差异大，允许调用方
+   * 按需收紧或放宽；测试也据此跳过真实等待。
    */
-  streamTimeoutsMs?: { first?: number; idle?: number }
+  streamTimeoutsMs?: { first?: number; queue?: number; idle?: number }
 
   /**
    * 重试退避毫秒数组（缺省 [500, 2000]，即最多重试两次）。
@@ -273,6 +286,40 @@ async function executeRequest(
 }
 
 /**
+ * AI 调用失败留档（诊断日志 + 运行时错误日志，两处 catch 共用）。
+ *
+ * 全部字段脱敏：只记功能标签 / 模型 / 服务商域名与客户端已翻译的中文原因，
+ * **不含 API Key、提示词与任何骑行数据**。
+ *
+ * 背景（2026-09-22）：失败此前只打 UI 内联提示，用户报障时导出错误日志
+ * 里查不到任何 AI 线索，只能靠猜。
+ *
+ * @param config 请求配置
+ * @param options 对话参数（取功能标签）
+ * @param startedAt 发起时刻（算耗时）
+ * @param error 失败原因
+ */
+function logAiFailure(
+  config: AiRequestConfig,
+  options: ChatCompleteOptions,
+  startedAt: number,
+  error: unknown,
+): void {
+  const feature = options.featureTag ?? 'unknown'
+  const host = hostOf(config.baseUrl)
+  logAiDebug({
+    ts: startedAt,
+    feature,
+    model: config.model,
+    host,
+    status: 'error',
+    durationMs: Date.now() - startedAt,
+    detail: error instanceof AiRequestError ? error.message : String(error),
+  })
+  void logError('error', 'ai', error, { feature, model: config.model, host })
+}
+
+/**
  * 调用 OpenAI 兼容 chat/completions，返回模型输出文本。
  *
  * 外层为诊断日志包装（耗时 / 结果 / 失败原因，不含提示词内容），
@@ -301,15 +348,7 @@ export async function chatComplete(
     })
     return text
   } catch (error) {
-    logAiDebug({
-      ts: startedAt,
-      feature: options.featureTag ?? 'unknown',
-      model: config.model,
-      host: hostOf(config.baseUrl),
-      status: 'error',
-      durationMs: Date.now() - startedAt,
-      detail: error instanceof AiRequestError ? error.message : String(error),
-    })
+    logAiFailure(config, options, startedAt, error)
     throw error
   }
 }
@@ -457,10 +496,15 @@ export async function fetchAiModelList(config: AiRequestConfig): Promise<string[
  * 与 chatComplete 的区别：
  * - `stream: true`，思考（reasoning）与正文（content）delta 逐段经回调吐出，
  *   供 UI 实时展示思考过程（v3 交互核心）
- * - **无总时长上限**（思考型模型输出 30 秒以上是常态），但有两道空闲闸门：
- *   首字节超时（15s，建连后迟迟不吐第一个字节）与静默超时（20s，已开始输出但长时间无新字节）。
- *   静默超时若已产出内容则按「保留部分」返回，一个字节都没有才算失败并允许重试——
- *   旧实现没有任何超时，服务端静默时 UI 会永久停在「正在生成」
+ * - **无总时长上限**（思考型模型输出 30 秒以上是常态），但有三道闸门：
+ *   首字节（15s，完全没字节）、排队（60s，只收到 keep-alive 注释、模型迟迟
+ *   没开始输出）、静默（20s，已开始输出但长时间无新数据）。闸门按**绝对截止
+ *   时刻**判定，且**只有真实 data: 行才续期**——注释行只证明连接活着，不再把
+ *   闸门无限顶掉（2026-09-22 实测：旧实现下 OpenRouter 排队注释每 0.8s 一条，
+ *   请求永不失败）。超时若已产出正文则按「保留部分」返回，只收到思考过程或
+ *   什么都没有才算失败并允许重试
+ * - **空正文一律按失败抛出**（与非流式 chatCompleteOnce 同口径），不再静默
+ *   返回空串——否则上层进 done 态且不写缓存，界面永久停在「正在生成…」
  * - 外部中断（用户点「终止」）**不抛错**，返回已收到的部分内容——
  *   已产生部分保留进编辑框、按实际用量计费（v3 原型定稿行为）
  * - 只在尚未产出任何内容时才重试（已回调 delta 再重发会重复拼接正文且重复计费）
@@ -490,15 +534,7 @@ export async function streamChatComplete(
     })
     return result
   } catch (error) {
-    logAiDebug({
-      ts: startedAt,
-      feature: options.featureTag ?? 'unknown',
-      model: config.model,
-      host: hostOf(config.baseUrl),
-      status: 'error',
-      durationMs: Date.now() - startedAt,
-      detail: error instanceof AiRequestError ? error.message : String(error),
-    })
+    logAiFailure(config, options, startedAt, error)
     throw error
   }
 }
@@ -585,6 +621,10 @@ async function attemptStream(
     if (fullContent.length > 0) {
       handlers.onContent?.(fullContent)
     }
+    // 无响应体兜底路径同样不允许空正文静默成功（口径见 emptyContentError）
+    if (options.emptyContentOk !== true && fullContent.length === 0) {
+      throw emptyContentError(fullReasoning)
+    }
     return { content: fullContent, reasoning: fullReasoning }
   }
 
@@ -609,26 +649,35 @@ async function attemptStream(
   // 全量原始响应（非 SSE 兜底解析用；SSE 分行只从行缓冲取，避免碎片错位）
   let rawAll = ''
   let lineBuf = ''
-  /** 空闲超时已触发（首字节超时或静默超时），用于区分「超时」与「用户主动中断」 */
+  /** 空闲超时已触发（首字节 / 排队 / 静默），用于区分「超时」与「用户主动中断」 */
   let timedOut = false
+  /** 收到过任意字节（含 SSE 注释 / keep-alive）：连接活着，但不代表模型在输出 */
+  let sawServerByte = false
+  /**
+   * 闸门截止时刻（绝对时间）。三道口径：完全没字节按首字节、只有注释按排队、
+   * 有真实数据后按静默续期。用绝对时刻而不是「每次 read 重新计时」——
+   * 否则 keep-alive 注释每来一条就把闸门往后推一次，永远等不到超时。
+   */
+  let deadlineMs =
+    Date.now() + (options.streamTimeoutsMs?.first ?? STREAM_FIRST_BYTE_TIMEOUT_MS)
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
 
   /**
-   * 读一段流并带空闲超时。
+   * 读一段流并带闸门超时。
    *
    * 超时用独立的 timer 与 read() 竞速实现，**不**依赖 reader 响应 abort：
    * 自定义 reader 桩可能不响应 abort 信号，只等 read() 自行 resolve 会让超时形同虚设。
    *
-   * @param idleMs 本次允许的最长等待（首字节前用首字节超时，之后用静默超时）
+   * @param waitMs 本次允许的最长等待（距闸门截止时刻的剩余毫秒，由调用方算好）
    */
-  const readChunk = (idleMs: number): Promise<{ done: boolean; value?: Uint8Array } | 'timeout'> =>
+  const readChunk = (waitMs: number): Promise<{ done: boolean; value?: Uint8Array } | 'timeout'> =>
     new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         timedOut = true
         controller.abort()
         resolve('timeout')
-      }, idleMs)
+      }, waitMs)
       reader.read().then(
         (result) => {
           clearTimeout(timer)
@@ -678,21 +727,32 @@ async function attemptStream(
 
   try {
     while (true) {
-      const chunk = await readChunk(
-        sawData
-          ? (options.streamTimeoutsMs?.idle ?? STREAM_IDLE_TIMEOUT_MS)
-          : (options.streamTimeoutsMs?.first ?? STREAM_FIRST_BYTE_TIMEOUT_MS),
-      )
+      const waitMs = deadlineMs - Date.now()
+      if (waitMs <= 0) {
+        // 截止时刻已过（上一批字节把窗口耗光）：与 read 竞速超时同语义
+        timedOut = true
+        controller.abort()
+        break
+      }
+      const chunk = await readChunk(waitMs)
       if (chunk === 'timeout' || chunk.done) {
         break
       }
       const text = decoder.decode(chunk.value, { stream: true })
+      if (!sawServerByte) {
+        // 首个字节（哪怕只是注释行）：连接确认活着，闸门切到排队口径；
+        // 之后注释不再续期，只证明「还连着」不证明「模型在输出」
+        sawServerByte = true
+        deadlineMs = Date.now() + (options.streamTimeoutsMs?.queue ?? STREAM_QUEUE_TIMEOUT_MS)
+      }
       // 全量原始响应只在「非 SSE 兜底」场景用得到，确认是 SSE 后停止累积，
       // 避免长输出时字符串线性占内存
       if (!sawData) {
         rawAll += text
       }
       lineBuf += text
+      /** 本批是否含真实 data: 行（决定闸门是否按静默口径续期） */
+      let sawDataLine = false
       // 按 \n 切完整行（半行留缓冲），逐行处理 SSE 事件
       let newlineIndex = lineBuf.indexOf('\n')
       while (newlineIndex !== -1) {
@@ -710,27 +770,46 @@ async function attemptStream(
           continue
         }
         sawData = true
+        sawDataLine = true
         if (handleDataEvent(line.slice(5).trim())) {
           sawDone = true
           break
         }
         newlineIndex = lineBuf.indexOf('\n')
       }
+      if (sawDataLine) {
+        // 模型确实在吐数据：闸门按静默口径重新计时
+        deadlineMs = Date.now() + (options.streamTimeoutsMs?.idle ?? STREAM_IDLE_TIMEOUT_MS)
+      }
       if (sawDone || sawNonSse || controller.signal.aborted) {
         break
       }
     }
 
-    // 超时：已产出内容则保留已收到部分（与用户主动中断同语义，不丢已生成内容、
-    // 也不重复计费）；一个字节都没有才算失败，并允许重试
+    // 超时：已产出正文则保留已收到部分（与用户主动中断同语义，不丢已生成内容、
+    // 也不重复计费）；一个正文都没有才算失败，并按「卡在哪一段」给出可分辨的
+    // 原因与重试策略
     if (timedOut) {
-      if (content.length > 0 || reasoning.length > 0) {
+      if (content.length > 0) {
         return { content, reasoning }
       }
-      throw requestError(
-        sawData ? '长时间没有收到新内容，连接可能已中断，请重试' : '服务商迟迟没有响应，请重试',
-        true,
-      )
+      // 只收到思考过程：重试有机会补上正文
+      if (reasoning.length > 0) {
+        throw requestError('只收到思考过程、未收到正文，请重试或换一个模型', true)
+      }
+      // 有真实数据但停住了：连接假死，重试可自愈
+      if (sawData) {
+        throw requestError('长时间没有收到新内容，连接可能已中断，请重试', true)
+      }
+      // 只收到 keep-alive 注释：服务商在排队/过载。**不重试**——立刻重发只会
+      // 重新排队，白白让用户多等两倍时间，不如直接给出可操作的提示
+      if (sawServerByte) {
+        throw requestError(
+          '服务商迟迟没有开始输出（排队或过载），请稍后重试或换一个模型',
+          false,
+        )
+      }
+      throw requestError('服务商迟迟没有响应，请重试', true)
     }
 
     // 非 SSE 响应体兜底（个别厂商忽略 stream 参数返回普通 JSON）：整体解析并一次性回调
@@ -771,7 +850,33 @@ async function attemptStream(
     reader.releaseLock()
     options.signal?.removeEventListener('abort', onExternalAbort)
   }
+  // 空正文不能当成功返回：上层（useAgentStream）会进 done 态、界面停在
+  // 「正在生成…」且不写缓存，用户看到的是「点了没反应」——2026-09-22 实测
+  // OpenRouter 免费档返回 finish_reason=length 且无正文时即命中此路径。
+  // 用户主动中断（已 aborted）不在此列：那是「已终止」语义。
+  if (
+    options.emptyContentOk !== true &&
+    content.trim().length === 0 &&
+    !controller.signal.aborted
+  ) {
+    throw emptyContentError(reasoning)
+  }
   return { content, reasoning }
+}
+
+/**
+ * 空正文的失败原因（与 chatCompleteOnce 口径一致）：有思考无正文时给出
+ * 「换非思考模型」的可执行建议，否则只报空内容。
+ *
+ * @param reasoning 已收到的思考文本
+ */
+function emptyContentError(reasoning: string): AiRequestError {
+  if (reasoning.trim().length > 0) {
+    return new AiRequestError(
+      '该模型把输出额度花在了思考过程上，正文为空：建议换非思考模型重试（或重试一次）',
+    )
+  }
+  return new AiRequestError('模型返回了空内容，请重试或换一个模型')
 }
 
 /** 流式 delta 事件体（只声明解析用到的字段） */

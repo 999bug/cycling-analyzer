@@ -18,6 +18,24 @@ import { useRegisterSW } from 'virtual:pwa-register/react'
 const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000
 
 /**
+ * 触发一次 SW 更新检查（失败静默）。
+ *
+ * 必须自己吞掉 rejection：`void registration.update()` 只是「不 await」，
+ * **并不会捕获拒绝**，而 SW 脚本拉取失败（网络抖动 / 代理拦截 / 部署切换时
+ * 文件短暂缺失）会以 unhandledrejection 冒到全局——被 `installErrorLogging`
+ * 采集进「错误日志」，让用户导出的日志里全是「Failed to update a
+ * ServiceWorker」这类与自己操作无关的噪音（2026-09-22 实测踩坑）。
+ * 更新失败本身无害：旧 SW 继续服务，下一次检查自然会重试。
+ *
+ * @param registration SW 注册对象
+ */
+function requestUpdate(registration: ServiceWorkerRegistration): void {
+  void registration.update().catch(() => {
+    // 静默：见函数头说明
+  })
+}
+
+/**
  * 新版本更新状态。
  *
  * @returns needRefresh 新版本预缓存就绪待接管；applyUpdate 立即更新（新 SW 接管后自动刷新页面）
@@ -34,11 +52,11 @@ export function useSWUpdate() {
         return
       }
       window.setInterval(() => {
-        void registration.update()
+        requestUpdate(registration)
       }, UPDATE_CHECK_INTERVAL_MS)
       const checkWhenVisible = () => {
         if (document.visibilityState === 'visible') {
-          void registration.update()
+          requestUpdate(registration)
         }
       }
       document.addEventListener('visibilitychange', checkWhenVisible)
