@@ -277,6 +277,7 @@ SPA 深链由 `public/404.html` 还原；部署失败时线上保持旧版。e2e
 
 ```bash
 npm install
+npm run build:author-data   # 生成 public/author-data/activities.json
 npx playwright install chromium ffmpeg
 npm run dev
 
@@ -304,17 +305,17 @@ node .workbuddy/skills/replay-video-record/scripts/render-video.mjs --take .work
 ```bash
 # 1) 写需求单 JSON（字段见 scripts/curate-route.mjs 头部注释）
 # 2) 试运行：只写 .tmp/curate/<id>/，不动网站代码
-npm run curate -- --spec 我的需求单.json --dry
+npm run curate -- 我的需求单.json --dry
 
 # 3) 打开 .tmp/curate/<id>/preview.html 审核线形
 # 4) 确认后正式入库（自动合并几何 + 追加数据条目 + 登记测试断言）
-npm run curate -- --spec 我的需求单.json
+npm run curate -- 我的需求单.json
 
 # 5) 验证并提交
 npx tsc -b && npx vitest run tests/features/curatedRoutes/
 
-# 批量添加：需求单数组，支持 --only / --from / --dry / --delay
-node scripts/curate-batch.mjs
+# 批量添加：需求单数组文件，支持 --only / --from / --dry / --delay
+node scripts/curate-batch.mjs --specs 我的需求单数组.json
 ```
 
 需求单示例：
