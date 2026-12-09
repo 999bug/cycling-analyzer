@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-label="骑了么 Cycling Analyzer · 看懂你的每一次骑行" font-family="Inter, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b0f17"/>
+      <stop offset="0.55" stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fb923c"/>
+      <stop offset="1" stop-color="#84cc16"/>
+    </linearGradient>
+    <linearGradient id="routeGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f97316"/>
+      <stop offset="0.62" stop-color="#fb923c"/>
+      <stop offset="0.63" stop-color="#84cc16"/>
+      <stop offset="1" stop-color="#a3e635"/>
+    </linearGradient>
+    <linearGradient id="mapbg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1424"/>
+      <stop offset="1" stop-color="#132238"/>
+    </linearGradient>
+    <radialGradient id="glowOrange" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#f97316" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#f97316" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowGreen" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#84cc16" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#84cc16" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#94a3b8" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+    <pattern id="mapGrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#94a3b8" stroke-opacity="0.05" stroke-width="1"/>
+    </pattern>
+    <clipPath id="cardClip">
+      <rect width="1280" height="360" rx="24"/>
+    </clipPath>
+    <clipPath id="mapClip">
+      <rect x="808" y="92" width="384" height="124" rx="10"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#cardClip)">
+    <rect width="1280" height="360" fill="url(#bg)"/>
+    <rect width="1280" height="360" fill="url(#grid)"/>
+    <circle cx="1090" cy="58" r="230" fill="url(#glowOrange)"/>
+    <circle cx="700" cy="330" r="220" fill="url(#glowGreen)"/>
+
+    <!-- Left: identity -->
+    <rect x="48" y="118" width="4" height="50" rx="2" fill="url(#accent)"/>
+
+    <rect x="72" y="66" width="286" height="28" rx="14" fill="#111c2e" stroke="#1e2b44"/>
+    <text x="88" y="85.5" fill="#fdba74" font-size="10.5" font-weight="600" letter-spacing="1.4">LOCAL-FIRST · FIT ANALYTICS</text>
+
+    <text x="72" y="176" fill="#f8fafc" font-size="64" font-weight="800" letter-spacing="-1.5">骑了么</text>
+    <text x="282" y="173" fill="#fb923c" font-size="25" font-weight="700">Cycling Analyzer</text>
+    <text x="74" y="210" fill="#a3e635" font-size="23" font-weight="600">看懂你的每一次骑行</text>
+    <text x="74" y="242" fill="#94a3b8" font-size="14.5">FIT 文件在浏览器内解析，轨迹与训练数据留在本机。</text>
+
+    <g font-size="12" font-weight="500">
+      <rect x="72" y="274" width="74" height="28" rx="14" fill="#0f172a" stroke="#1e2b44"/>
+      <text x="109" y="292" fill="#cbd5e1" text-anchor="middle">React</text>
+      <rect x="154" y="274" width="94" height="28" rx="14" fill="#0f172a" stroke="#1e2b44"/>
+      <text x="201" y="292" fill="#cbd5e1" text-anchor="middle">TypeScript</text>
+      <rect x="256" y="274" width="56" height="28" rx="14" fill="#0f172a" stroke="#1e2b44"/>
+      <text x="284" y="292" fill="#cbd5e1" text-anchor="middle">FIT</text>
+      <rect x="320" y="274" width="94" height="28" rx="14" fill="#0f172a" stroke="#1e2b44"/>
+      <text x="367" y="292" fill="#cbd5e1" text-anchor="middle">IndexedDB</text>
+      <rect x="422" y="274" width="78" height="28" rx="14" fill="#0f172a" stroke="#1e2b44"/>
+      <text x="461" y="292" fill="#cbd5e1" text-anchor="middle">Leaflet</text>
+      <rect x="508" y="274" width="64" height="28" rx="14" fill="#0f172a" stroke="#1e2b44"/>
+      <text x="540" y="292" fill="#cbd5e1" text-anchor="middle">PWA</text>
+    </g>
+
+    <!-- Right: route / map card -->
+    <rect x="792" y="48" width="416" height="264" rx="18" fill="#0f172a" stroke="#1e293b"/>
+    <circle cx="816" cy="72" r="3.5" fill="#334155"/>
+    <circle cx="828" cy="72" r="3.5" fill="#334155"/>
+    <circle cx="840" cy="72" r="3.5" fill="#334155"/>
+    <text x="856" y="76" fill="#94a3b8" font-size="11">骑行数据地图</text>
+    <text x="1176" y="76" fill="#475569" font-size="10" text-anchor="end">2026-09-13 · 207 km</text>
+
+    <g clip-path="url(#mapClip)">
+      <rect x="808" y="92" width="384" height="124" fill="url(#mapbg)"/>
+      <rect x="808" y="92" width="384" height="124" fill="url(#mapGrid)"/>
+
+      <!-- parks -->
+      <ellipse cx="856" cy="112" rx="42" ry="18" fill="#22c55e" fill-opacity="0.07"/>
+      <ellipse cx="1096" cy="184" rx="54" ry="22" fill="#22c55e" fill-opacity="0.06"/>
+      <ellipse cx="980" cy="102" rx="30" ry="13" fill="#22c55e" fill-opacity="0.05"/>
+
+      <!-- river -->
+      <path d="M808 190 C 860 180, 900 200, 950 186 S 1040 170, 1090 188 S 1150 200, 1192 184" fill="none" stroke="#0ea5e9" stroke-opacity="0.22" stroke-width="8"/>
+
+      <!-- road network -->
+      <g fill="none" stroke="#334155" stroke-opacity="0.55" stroke-width="1.2">
+        <path d="M808 120 C 860 128, 880 108, 930 116 S 1020 140, 1080 120 S 1150 100, 1192 112"/>
+        <path d="M808 160 C 870 150, 920 172, 980 158 S 1100 140, 1192 156"/>
+        <path d="M820 92 L 840 216"/>
+        <path d="M900 92 L 920 216"/>
+        <path d="M1000 92 L 1020 216"/>
+        <path d="M1100 92 L 1120 216"/>
+      </g>
+      <g fill="none" stroke="#475569" stroke-opacity="0.45" stroke-width="2">
+        <path d="M808 136 C 872 144, 904 126, 960 136 S 1064 158, 1116 138 S 1164 126, 1192 132"/>
+        <path d="M862 92 L 878 216"/>
+        <path d="M1044 92 L 1062 216"/>
+      </g>
+      <path d="M808 200 L 1192 96" fill="none" stroke="#334155" stroke-opacity="0.25" stroke-width="1"/>
+
+      <!-- elevation profile -->
+      <path d="M808 208 L 830 204 L 850 206 L 870 200 L 890 203 L 910 196 L 930 199 L 950 190 L 970 194 L 990 186 L 1010 192 L 1030 184 L 1050 188 L 1070 180 L 1090 186 L 1110 178 L 1130 184 L 1150 176 L 1170 182 L 1192 174 L 1192 216 L 808 216 Z" fill="#f97316" fill-opacity="0.10"/>
+      <path d="M808 208 L 830 204 L 850 206 L 870 200 L 890 203 L 910 196 L 930 199 L 950 190 L 970 194 L 990 186 L 1010 192 L 1030 184 L 1050 188 L 1070 180 L 1090 186 L 1110 178 L 1130 184 L 1150 176 L 1170 182 L 1192 174" fill="none" stroke="#f97316" stroke-opacity="0.28" stroke-width="1.2"/>
+
+      <!-- route -->
+      <path d="M834 196 C 846 184, 858 166, 872 154 S 896 170, 908 158 S 924 130, 942 142 S 960 166, 976 154 S 992 124, 1010 136 S 1028 162, 1044 150 S 1060 120, 1078 132 S 1096 158, 1112 146 S 1128 116, 1146 128 S 1160 150, 1174 142" fill="none" stroke="#f97316" stroke-opacity="0.18" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M834 196 C 846 184, 858 166, 872 154 S 896 170, 908 158 S 924 130, 942 142 S 960 166, 976 154 S 992 124, 1010 136 S 1028 162, 1044 150 S 1060 120, 1078 132 S 1096 158, 1112 146 S 1128 116, 1146 128 S 1160 150, 1174 142" fill="none" stroke="url(#routeGrad)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+      <circle cx="834" cy="196" r="6" fill="#22c55e" stroke="#0b0f17" stroke-width="2"/>
+      <circle cx="834" cy="196" r="2" fill="#d9f99d"/>
+      <circle cx="1174" cy="142" r="6" fill="#f97316" stroke="#0b0f17" stroke-width="2"/>
+      <circle cx="1174" cy="142" r="2" fill="#ffedd5"/>
+
+      <text x="828" y="110" fill="#64748b" font-size="9" letter-spacing="2">北京</text>
+
+      <rect x="1088" y="100" width="88" height="22" rx="11" fill="#0b0f17" fill-opacity="0.86" stroke="#1e293b"/>
+      <circle cx="1101" cy="111" r="3" fill="#fb923c"/>
+      <text x="1110" y="114.5" fill="#fdba74" font-size="9" font-weight="600">32.4 km/h</text>
+    </g>
+
+    <!-- Stats -->
+    <rect x="808" y="228" width="120" height="62" rx="10" fill="#0b1424" stroke="#1e293b"/>
+    <text x="820" y="246" fill="#64748b" font-size="9.5">平均速度</text>
+    <text x="820" y="270" fill="#f8fafc" font-size="18" font-weight="700">21.2<tspan fill="#94a3b8" font-size="9.5" font-weight="500"> km/h</tspan></text>
+
+    <rect x="940" y="228" width="120" height="62" rx="10" fill="#0b1424" stroke="#1e293b"/>
+    <text x="952" y="246" fill="#64748b" font-size="9.5">平均心率</text>
+    <text x="952" y="270" fill="#f8fafc" font-size="18" font-weight="700">143<tspan fill="#94a3b8" font-size="9.5" font-weight="500"> bpm</tspan></text>
+
+    <rect x="1072" y="228" width="120" height="62" rx="10" fill="#0b1424" stroke="#1e293b"/>
+    <text x="1084" y="246" fill="#64748b" font-size="9.5">累计爬升</text>
+    <text x="1084" y="270" fill="#f8fafc" font-size="18" font-weight="700">+1,872<tspan fill="#94a3b8" font-size="9.5" font-weight="500"> m</tspan></text>
+  </g>
+</svg>
