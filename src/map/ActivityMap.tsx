@@ -15,6 +15,7 @@ import 'leaflet/dist/leaflet.css'
 import { projectPoint, projectPoints, type ProjectOptions } from '@/geo/projection'
 import type { CoordinateSystem } from '@/geo/coordinateSystem'
 import type { RoutePoint, TrackOffset } from '@/types/activity'
+import type { SelectionRange } from '@/features/activity/selectionStats'
 import { routePointAtLocation } from '@/charts/timeline'
 import { FallbackTileLayer } from '@/map/FallbackTileLayer'
 import {
@@ -62,6 +63,15 @@ const MAX_DETAILED_SEGMENTS = 500
 
 /** 悬停圆点颜色（与轨迹主色一致，视觉强调当前点位） */
 const HOVER_COLOR = '#4f8cff'
+
+/** 区间高亮颜色（与多指标图选区色带同色） */
+const SELECTION_COLOR = '#f59e0b'
+
+/** 区间高亮线宽（像素，比主轨迹更粗以突出选区） */
+const SELECTION_WEIGHT = 6
+
+/** 区间视野适配 padding（像素） */
+const SELECTION_FIT_PADDING: [number, number] = [32, 32]
 
 /**
  * 静态视图下的地图交互选项（覆盖 MapContainer 默认值）：
@@ -151,6 +161,12 @@ export interface ActivityMapProps {
   }
 
   /**
+   * 已选区间（Unix 秒，闭区间）：在地图上高亮该段并适配视野。
+   * 只在详情页交互视图传入；静态/导出舞台不传，保持原样。
+   */
+  selection?: SelectionRange
+
+  /**
    * 静态视图（分享卡出图等）：隐藏全部交互控件（高度拖拽把手 / 全屏按钮 /
    * 底图模式角标 / 缩放控件）、禁用地图交互、高度撑满容器（忽略拖拽记忆高度）。
    *
@@ -175,10 +191,23 @@ export interface ActivityMapProps {
  * `forceRefit`（导出录制态）例外：录制必须从整条轨迹的全景开始，故忽略用户操作标记，
  * 每次尺寸变化都重新适配——否则用户此前拖过地图会让成片取景错位。
  *
+ * `focusPoints`（区间选区）走独立 effect：选区变化时缩放到该段，但**不**参与
+ * 全量轨迹的适配逻辑，也不重置用户操作标记（选区适配本身同样是自动行为，
+ * 用 `autoFitRef` 让 zoomstart 不被误记为「用户缩放」）。
+ *
  * @param points 轨迹点
  * @param forceRefit 是否无条件重新适配（导出录制态）
+ * @param focusPoints 区间选区坐标（undefined = 无选区，不做任何视野动作）
  */
-function FitBounds({ points, forceRefit = false }: { points: RoutePoint[]; forceRefit?: boolean }) {
+function FitBounds({
+  points,
+  forceRefit = false,
+  focusPoints,
+}: {
+  points: RoutePoint[]
+  forceRefit?: boolean
+  focusPoints?: [number, number][]
+}) {
   const map = useMap()
   // 用户是否手动调整过视野（dragstart / 轮播缩放、按钮缩放触发的 zoomstart）
   const userMovedRef = useRef(false)
@@ -231,6 +260,21 @@ function FitBounds({ points, forceRefit = false }: { points: RoutePoint[]; force
       map.off('resize', handleResize)
     }
   }, [map, points, forceRefit])
+
+  // 区间选区适配：独立的聚焦 effect——全量轨迹适配改不了这里，这里也不会
+  // 反向触发全量 fitBounds（deps 不含 points）。清除选区时 focusPoints 为空，
+  // 不做任何动作，保留用户当前视野。
+  useEffect(() => {
+    if (focusPoints === undefined || focusPoints.length < MIN_POINTS) {
+      return
+    }
+    autoFitRef.current = true
+    map.fitBounds(focusPoints, { padding: SELECTION_FIT_PADDING, animate: true })
+    // 兜底延迟清除：zoomstart 若被异步派发也不会误记为「用户操作」
+    setTimeout(() => {
+      autoFitRef.current = false
+    }, 0)
+  }, [map, focusPoints])
   return null
 }
 
@@ -314,7 +358,7 @@ function ExportFrameSync({ enabled }: { enabled: boolean }) {
  *
  * @param props 组件参数
  */
-function ActivityMap({ points, coloring = 'none', hoverPoint, onHover, replayEnabled = false, replayMotionSource, replayExportSession, exportStage = false, exportProgressLabel, mapMode = 'normal', onMapModeChange, distanceUnit = 'km', coordinateSystem, trackOffset, compare, staticView = false }: ActivityMapProps) {
+function ActivityMap({ points, coloring = 'none', hoverPoint, onHover, replayEnabled = false, replayMotionSource, replayExportSession, exportStage = false, exportProgressLabel, mapMode = 'normal', onMapModeChange, distanceUnit = 'km', coordinateSystem, trackOffset, compare, selection, staticView = false }: ActivityMapProps) {
   // 全屏包裹层引用：全屏按钮对包裹层调用 Fullscreen API
   const wrapperRef = useRef<HTMLDivElement>(null)
 
@@ -418,6 +462,19 @@ function ActivityMap({ points, coloring = 'none', hoverPoint, onHover, replayEna
     [displayPoints],
   )
 
+  // 区间高亮坐标：在已投影的展示点中按时间闭区间截取（保持原顺序）。
+  // undefined = 无选区；空数组/单点由渲染与取景逻辑忽略。
+  const selectionLatLngs = useMemo<[number, number][] | undefined>(() => {
+    if (selection === undefined) {
+      return undefined
+    }
+    const start = Math.min(selection.startTimestamp, selection.endTimestamp)
+    const end = Math.max(selection.startTimestamp, selection.endTimestamp)
+    return displayPoints
+      .filter((point) => point.timestamp >= start && point.timestamp <= end)
+      .map((point) => [point.latitude, point.longitude] as [number, number])
+  }, [displayPoints, selection])
+
   // 着色模式下是否具备该指标数据（全部缺失时回退单色轨迹）
   const hasMetricData = useMemo(() => {
     if (coloring === 'none') {
@@ -516,6 +573,13 @@ function ActivityMap({ points, coloring = 'none', hoverPoint, onHover, replayEna
               />
             ))
           : <Polyline positions={latLngs} pathOptions={{ color: ROUTE_COLOR, weight: ROUTE_WEIGHT }} />}
+        {/* 区间高亮：叠在完整轨迹之上、起终点标记之下（不足 2 点不渲染） */}
+        {selectionLatLngs !== undefined && selectionLatLngs.length >= MIN_POINTS && (
+          <Polyline
+            positions={selectionLatLngs}
+            pathOptions={{ color: SELECTION_COLOR, weight: SELECTION_WEIGHT, opacity: 0.9 }}
+          />
+        )}
         <CircleMarker center={start} radius={6} pathOptions={{ color: START_COLOR, fillColor: START_COLOR, fillOpacity: 1 }} />
         <Marker position={end} icon={FINISH_ICON} />
         {hoverDisplay !== undefined && (
@@ -530,7 +594,7 @@ function ActivityMap({ points, coloring = 'none', hoverPoint, onHover, replayEna
             }}
           />
         )}
-        <FitBounds points={displayPoints} forceRefit={exportStage} />
+        <FitBounds points={displayPoints} forceRefit={exportStage} focusPoints={selectionLatLngs} />
         <MapHoverReporter displayPoints={displayPoints} onHover={onHover} />
         {replayEnabled && (
           <TrackReplay

@@ -23,6 +23,45 @@
   font-size: 13px;
 }
 
+/* 探索格工具条：位于摘要与地图之间，不遮挡地图角标控件 */
+.heatmap-page__toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* 探索格开关：胶囊按钮，开启态用绿底深字保证浅色/深色主题下都清晰 */
+.heatmap-page__explorer-toggle {
+  padding: 6px 14px;
+  font-size: 13px;
+  color: var(--text);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.heatmap-page__explorer-toggle:hover {
+  border-color: #22c55e;
+  color: #16a34a;
+}
+
+.heatmap-page__explorer-toggle[aria-pressed='true'] {
+  color: #052e16;
+  background-color: #22c55e;
+  border-color: #22c55e;
+}
+
+.heatmap-page__explorer-toggle[aria-pressed='true']:hover {
+  color: #052e16;
+}
+
+.heatmap-page__explorer-hint {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 /* 地图全屏包裹层：作为 flex 子项占满剩余高度（原地图的 flex 布局上移一层）。
    min-height 取 320px 兜底：过矮的窗口里保证地图仍可用，此时页面回退为滚动 */
 .heatmap-page__map-wrapper {

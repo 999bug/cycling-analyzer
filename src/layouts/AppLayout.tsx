@@ -9,6 +9,12 @@ import InstallBanner from '@/components/InstallBanner'
 import UpdateBanner from '@/components/UpdateBanner'
 import MigrationBanner from '@/components/MigrationBanner'
 import FeedbackButton from '@/components/FeedbackButton'
+import UpdateGuide from '@/features/changelog/UpdateGuide'
+import {
+  currentChangelogEntry,
+  isUpdateGuideUnseen,
+  markUpdateGuideSeen,
+} from '@/features/changelog/updateGuideState'
 import { RouteBoundary } from '@/components/SectionBoundary'
 import { switchSidebarMode } from '@/features/settings/sidebar'
 import { NAV_ITEMS, TAB_ITEMS } from '@/layouts/navItems'
@@ -82,6 +88,13 @@ function AppLayout() {
   // 抽屉开合状态（仅移动端生效：导航项点击/Escape/点击遮罩时关闭）
   const [drawerOpen, setDrawerOpen] = useState(false)
 
+  // 「本次更新」引导：当前版本尚未确认时首次进入自动弹出，关闭后写入已读版本。
+  // 版本记忆只存 localStorage（界面状态，不进用户数据备份）；存储失败静默降级。
+  const [updateGuide, setUpdateGuide] = useState(() => {
+    const unseen = isUpdateGuideUnseen()
+    return { open: unseen, unseen }
+  })
+
   // 侧边栏行为（持久化在 settings 表，运行时镜像在 uiStore）
   const sidebarMode = useUiStore((state) => state.sidebarMode)
   const sidebarHydrated = useUiStore((state) => state.sidebarHydrated)
@@ -147,6 +160,17 @@ function AppLayout() {
     }
     scheduleSidebarCollapse()
   }
+
+  /** 关闭更新引导并记住当前版本（下次更新前不再自动弹出） */
+  const closeUpdateGuide = useCallback(() => {
+    markUpdateGuideSeen()
+    setUpdateGuide({ open: false, unseen: false })
+  }, [])
+
+  /** 手动打开更新引导（侧边栏版本号入口） */
+  const openUpdateGuide = useCallback(() => {
+    setUpdateGuide((current) => ({ ...current, open: true }))
+  }, [])
 
   /** 切换侧边栏行为（图钉按钮；与设置页下拉共用同一条持久化路径） */
   const handleToggleSidebarMode = () => {
@@ -302,9 +326,21 @@ function AppLayout() {
           </nav>
           <div className="app-layout__sidebar-footer">
             <ImportPanel />
-            {/* 版本号可点击：直达「更多」页的更新日志区块（2.64.0 起更新日志/鸣谢移入设置页） */}
+            {/* 版本号可点击：打开「本次更新」引导；完整更新日志可从引导内进入 */}
             <div className="app-layout__footer-row">
-              <Link className="app-layout__version" to="/settings#changelog" title="查看更新日志">v{__APP_VERSION__}</Link>
+              <button
+                type="button"
+                className="app-layout__version"
+                onClick={openUpdateGuide}
+                title="查看本次更新内容"
+                aria-haspopup="dialog"
+                aria-label={`查看 v${__APP_VERSION__} 更新内容${updateGuide.unseen ? '（有新内容）' : ''}`}
+              >
+                v{__APP_VERSION__}
+                {updateGuide.unseen && (
+                  <span className="app-layout__version-dot" aria-hidden="true" />
+                )}
+              </button>
             </div>
           </div>
         </div>
@@ -358,6 +394,10 @@ function AppLayout() {
       <MigrationBanner />
       {/* 新版本更新提示条（新 SW 预缓存就绪时展示；z-index 60 高于抽屉） */}
       <UpdateBanner />
+      {/* 「本次更新」引导：版本更新后首次进入自动展示，也可由侧边栏版本号手动打开 */}
+      {updateGuide.open && (
+        <UpdateGuide entry={currentChangelogEntry()} onClose={closeUpdateGuide} />
+      )}
       {/* 全站反馈入口：右下角常驻悬浮按钮，点击弹出反馈窗口 */}
       <FeedbackButton />
     </div>

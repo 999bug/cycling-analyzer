@@ -1,9 +1,9 @@
 /**
  * 训练状态区块测试（规格 §39 P2）。
  *
- * 通过 vi.mock 注入独立数据库实例 + fake-indexeddb，验证三种状态：
- * 无 FTP 引导、无功率数据提示、就绪（卡片 + 趋势图），以及历史活动
- * NP 缺失时先回填再计算的链路。
+ * 通过 vi.mock 注入独立数据库实例 + fake-indexeddb，验证状态：
+ * 无配置引导、无可用负荷数据提示、就绪（卡片 + 趋势图）、心率 TRIMP 兜底
+ * 与负荷来源标注，以及历史活动 NP 缺失时先回填再计算的链路。
  */
 import 'fake-indexeddb/auto'
 import { render, screen } from '@testing-library/react'
@@ -67,21 +67,27 @@ function makeActivity(id: string, overrides: Partial<Activity> = {}): Activity {
 }
 
 describe('TrainingStatusSection', () => {
-  it('未配置 FTP 时显示设置引导（不伪造计算）', async () => {
+  it('未配置 FTP 与心率时显示设置引导（不伪造计算）', async () => {
     render(<MemoryRouter><TrainingStatusSection /></MemoryRouter>)
 
     // 作者源不可用（authorAvailable=false）→ 有效源为本地，提示走「去设置」口径
-    expect(await screen.findByText(/未设置 FTP/)).toBeInTheDocument()
+    expect(await screen.findByText(/未设置 FTP，也未设置完整的心率配置/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '去「更多 → 个人信息」填写' })).toHaveAttribute(
+      'href',
+      '/settings#settings-profile',
+    )
   })
 
-  it('有 FTP 但无功率数据时显示导入提示', async () => {
+  it('有 FTP 但骑行缺功率与平均心率时显示导入提示', async () => {
     await saveSettings({ profile: { ftp: 200 } })
     const repo = new DexieActivityRepository(testDb)
     await repo.addActivity(makeActivity('a'))
 
     render(<MemoryRouter><TrainingStatusSection /></MemoryRouter>)
 
-    expect(await screen.findByText(/暂无功率数据/)).toBeInTheDocument()
+    // 「配置缺失」与「骑行数据缺失」必须是两种文案
+    expect(await screen.findByText(/暂无可用训练负荷数据/)).toBeInTheDocument()
+    expect(screen.getByText(/缺少功率与平均心率/)).toBeInTheDocument()
   })
 
   it('有 FTP 且活动含 NP 时显示当前值卡片与趋势图', async () => {
@@ -106,6 +112,56 @@ describe('TrainingStatusSection', () => {
     expect(screen.getByText('指标说明')).toBeInTheDocument()
     expect(screen.getByText('每日 TSS 的 42 天指数加权平均，反映长期训练积累，稳步上升说明有氧基础在增强。')).toBeInTheDocument()
     expect(screen.getByText('= CTL − ATL。正值代表休息充足、状态新鲜；负值代表近期负荷大、身体疲劳，适度负值属正常训练反应。')).toBeInTheDocument()
+  })
+
+  it('只配置心率时按 TRIMP 出图，并说明未设置 FTP', async () => {
+    await saveSettings({ profile: { maxHeartRate: 200, restingHeartRate: 50 } })
+    const repo = new DexieActivityRepository(testDb)
+    // 1 小时 @ 150bpm → 心率负荷约 52.39（TRIMP 缩放到 TSS 口径）
+    await repo.addActivity(makeActivity('a', { avgHeartRate: 150 }))
+
+    render(<MemoryRouter><TrainingStatusSection /></MemoryRouter>)
+
+    // 出图：卡片 + 趋势图
+    expect(await screen.findAllByText('体能（CTL）')).not.toHaveLength(0)
+    expect(screen.getByRole('img', { name: '训练负荷趋势图' })).toBeInTheDocument()
+    // 不显示「去设置」引导，但要说明当前按心率估算
+    expect(screen.queryByRole('link', { name: '去「更多 → 个人信息」填写' })).toBeNull()
+    expect(screen.getByText('未设置 FTP，训练负荷按心率估算（TRIMP）')).toBeInTheDocument()
+    expect(screen.getByText('全部骑行负荷来源：1 次按心率估算')).toBeInTheDocument()
+    // 指标说明包含心率负荷口径
+    expect(screen.getByText('心率负荷（TRIMP）')).toBeInTheDocument()
+  })
+
+  it('混合来源时显示功率/心率计数与未计入次数', async () => {
+    await saveSettings({
+      profile: { ftp: 200, maxHeartRate: 200, restingHeartRate: 50 },
+    })
+    const repo = new DexieActivityRepository(testDb)
+    await repo.addActivity(
+      makeActivity('power', {
+        startTime: '2026-08-10T08:00:00',
+        duration: 3600,
+        normalizedPower: 200,
+      }),
+    )
+    await repo.addActivity(
+      makeActivity('heart-rate', {
+        startTime: '2026-08-11T08:00:00',
+        duration: 3600,
+        avgHeartRate: 150,
+      }),
+    )
+    await repo.addActivity(
+      makeActivity('missing', { startTime: '2026-08-12T08:00:00' }),
+    )
+
+    render(<MemoryRouter><TrainingStatusSection /></MemoryRouter>)
+
+    expect(await screen.findByText('全部骑行负荷来源：1 次按功率计算，1 次按心率估算')).toBeInTheDocument()
+    expect(screen.getByText('全部骑行中另有 1 次因缺少功率/心率数据或对应配置未计入')).toBeInTheDocument()
+    // 有功率口径时不显示「按心率估算」的整体说明
+    expect(screen.queryByText('未设置 FTP，训练负荷按心率估算（TRIMP）')).toBeNull()
   })
 
   it('历史活动 NP 缺失时先回填再计算（有平均功率 + 功率逐点）', async () => {

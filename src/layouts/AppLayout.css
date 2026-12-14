@@ -246,16 +246,33 @@
 }
 
 .app-layout__version {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text-secondary);
+  font-family: inherit;
   font-size: 12px;
   opacity: 0.7;
   text-decoration: none;
+  cursor: pointer;
 }
 
-/* 版本号可点击直达更新日志：悬停恢复不透明度 + 下划线提示 */
+/* 版本号可点击打开「本次更新」引导：悬停恢复不透明度 + 下划线提示 */
 .app-layout__version:hover {
   opacity: 1;
   text-decoration: underline;
+}
+
+/* 有新更新内容时的提示点（关闭引导后消失） */
+.app-layout__version-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent);
 }
 
 /* skip link（a11y）：默认隐藏，聚焦时浮出到左上角 */

@@ -6,7 +6,7 @@
  * 仓库异常 → 错误文案；右下角底图模式切换 → 记忆写入 + 热力线按底图换色。
  */
 import 'fake-indexeddb/auto'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { db } from '@/storage/db'
@@ -14,6 +14,7 @@ import { DexieActivityRepository } from '@/storage/repositories/activityReposito
 import { useDataSourceStore } from '@/stores/dataSourceStore'
 import HeatmapPage from '@/pages/HeatmapPage'
 import { TILE_FALLBACK_STORAGE_KEY } from '@/map/tileSources'
+import { EXPLORER_ZOOM } from '@/features/heatmap/explorerTiles'
 import type { Activity, ActivityRecord } from '@/types/activity'
 
 // 页面使用全局 db 单例：mock 模块导出独立的测试数据库实例（文件内共享）
@@ -94,6 +95,39 @@ function makeTrackRecords(baseLat: number, baseLng: number, count: number): Acti
   }))
 }
 
+/** zoom-14 瓦片总数与赤道处单块瓦片的经度跨度 */
+const EXPLORER_TILE_COUNT = 2 ** EXPLORER_ZOOM
+const EXPLORER_TILE_SPAN = 360 / EXPLORER_TILE_COUNT
+
+/**
+ * 构造覆盖 size×size 瓦片块的蛇形轨迹（相邻点只跨 0/1 格，避免补格引入额外瓦片）。
+ *
+ * @param baseX 起始瓦片列
+ * @param baseY 起始瓦片行
+ * @param size 边长（瓦片）
+ * @returns 轨迹记录
+ */
+function makeExplorerGridRecords(baseX: number, baseY: number, size: number): ActivityRecord[] {
+  const records: ActivityRecord[] = []
+  let timestamp = 0
+  for (let row = 0; row < size; row += 1) {
+    const columns = Array.from({ length: size }, (_, index) => index)
+    if (row % 2 === 1) {
+      columns.reverse()
+    }
+    for (const column of columns) {
+      const x = baseX + column
+      const y = baseY + row
+      const longitude = (x + 0.5) * EXPLORER_TILE_SPAN - 180
+      const n = Math.PI - (2 * Math.PI * (y + 0.5)) / EXPLORER_TILE_COUNT
+      const latitude = (Math.atan(Math.sinh(n)) * 180) / Math.PI
+      records.push({ timestamp, latitude, longitude })
+      timestamp += 10
+    }
+  }
+  return records
+}
+
 describe('骑行热力图页', () => {
   it('空库显示引导文案', async () => {
     render(<HeatmapPage />)
@@ -120,10 +154,53 @@ describe('骑行热力图页', () => {
     expect(await screen.findByText(/共 2 条轨迹/)).toBeInTheDocument()
     // 区域覆盖统计：两条轨迹分属不同城市，网格数 ≥ 2
     expect(screen.getByText(/已探索 \d+ 个 1km 网格（约 [\d.]+ km²）/)).toBeInTheDocument()
+    // 探索瓦片统计：摘要追加 zoom-14 瓦片 / 最大连通块 / 最大正方形
+    expect(screen.getByText(/zoom-14 瓦片 \d+ 个/)).toBeInTheDocument()
+    expect(screen.getByText(/最大连通块 \d+ 块/)).toBeInTheDocument()
+    expect(screen.getByText(/最大正方形 (\d+×\d+|—)/)).toBeInTheDocument()
     // Leaflet 地图容器已渲染
     expect(container.querySelector('.leaflet-container')).not.toBeNull()
     // 全屏查看按钮悬浮于地图右上角
     expect(screen.getByRole('button', { name: '全屏查看' })).toBeInTheDocument()
+    // 探索格开关默认关闭（不持久化）
+    expect(screen.getByRole('button', { name: '显示探索格' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+  })
+
+  it('探索格开关：开启后叠加 zoom-14 瓦片矩形，关闭后移除', async () => {
+    const repo = new DexieActivityRepository(testDb)
+    // 3×3 瓦片块：最大正方形 3×3，内部格只有中心 1 格
+    await repo.addActivity(
+      makeActivity('act-explorer', makeExplorerGridRecords(8000, 8000, 3), {
+        startTime: '2026-09-03T08:00:00.000Z',
+        endTime: '2026-09-03T09:00:00.000Z',
+      }),
+    )
+    const { container } = render(<HeatmapPage />)
+
+    expect(await screen.findByText(/共 1 条轨迹/)).toBeInTheDocument()
+    expect(screen.getByText(/zoom-14 瓦片 9 个/)).toBeInTheDocument()
+    expect(screen.getByText(/最大连通块 1 块/)).toBeInTheDocument()
+    expect(screen.getByText(/最大正方形 3×3/)).toBeInTheDocument()
+
+    const toggle = screen.getByRole('button', { name: '显示探索格' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(container.querySelector('path[stroke="#22c55e"]')).toBeNull()
+
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    // 图层以矩形 path 叠加（jsdom 无 Canvas 2D → 组件自动降级 SVG renderer）
+    await waitFor(() => {
+      expect(container.querySelector('path[stroke="#22c55e"]')).not.toBeNull()
+    })
+
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await waitFor(() => {
+      expect(container.querySelector('path[stroke="#22c55e"]')).toBeNull()
+    })
   })
 
   it('只有 1 个坐标点的轨迹不可绘制，显示引导文案', async () => {

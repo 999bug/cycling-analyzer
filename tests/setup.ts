@@ -1,6 +1,8 @@
 import '@testing-library/jest-dom/vitest';
-import { vi } from 'vitest';
+import { beforeEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
+import { CHANGELOG } from '@/features/changelog/changelogData';
+import { UPDATE_GUIDE_SEEN_KEY } from '@/features/changelog/updateGuideState';
 
 // jsdom 无真实网络/IndexedDB Blob：统一把瓦片缓存层 mock 成无害 div。
 // 离线地图的瓦片 fetch 会真实发包（CI 无外网→超时），且 fake-indexeddb 读回的
@@ -52,3 +54,19 @@ if (typeof window.matchMedia !== 'function') {
       dispatchEvent: () => false,
     }) as unknown as MediaQueryList;
 }
+
+/**
+ * 更新引导默认标记为当前版本已读：布局相关测试不应每个用例都弹出「本次更新」。
+ * 引导自身测试会在 render 前清除该键，以验证自动弹出与手动打开两条路径。
+ */
+beforeEach(() => {
+  const currentVersion = CHANGELOG[0]?.version;
+  if (currentVersion === undefined) {
+    return;
+  }
+  try {
+    localStorage.setItem(UPDATE_GUIDE_SEEN_KEY, currentVersion);
+  } catch {
+    // 存储不可用时不阻断测试，引导测试会单独覆盖降级路径
+  }
+});

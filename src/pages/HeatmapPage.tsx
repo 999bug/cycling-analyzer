@@ -7,9 +7,15 @@
  * 无坐标数据时显示引导文案（不伪造）。
  * 支持右上角按钮全屏查看（mapFullscreen），缩放控件统一在右下角；
  * 右下角另有底图模式切换（正常 / 卫星 / 卫星+路网，MapModeSwitcher），记忆与详情页共用。
+ *
+ * 探索瓦片：按 zoom-14 Web Mercator 瓦片
+ * 统计已探索瓦片数、最大 4 连通块与最大正方形；开启「显示探索格」后在地图上
+ * 叠加半透明色块。统计与绘制相互独立：统计始终基于 WGS-84 原始轨迹，
+ * 绘制时再按当前底图坐标系投影，保证与轨迹/底图对齐。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MapContainer, Polyline, useMap } from 'react-leaflet'
+import { canvas, rectangle, svg, type Rectangle, type Renderer } from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { FallbackTileLayer } from '@/map/FallbackTileLayer'
 import MapModeSwitcher from '@/map/MapModeSwitcher'
@@ -21,9 +27,15 @@ import {
   mapSystem,
   storeSourceIndex,
 } from '@/map/tileSources'
-import { applyOffsetMeters, toWgs84 } from '@/geo/coordinateSystem'
+import { applyOffsetMeters, toWgs84, type CoordinateSystem } from '@/geo/coordinateSystem'
 import { projectPoint } from '@/geo/projection'
 import { buildGridCoverage } from '@/features/heatmap/gridCoverage'
+import {
+  buildExplorer,
+  tileBounds,
+  type ExplorerBuildResult,
+  type ExplorerTile,
+} from '@/features/heatmap/explorerTiles'
 import { SCAN_CACHE_HEATMAP, loadScanCache, saveScanCache, summariesScanKey } from '@/storage/scanCache'
 import {
   FullscreenSync,
@@ -56,6 +68,32 @@ const TRACK_WEIGHT = 3
 const TRACK_OPACITY = 0.45
 const TRACK_OPACITY_SATELLITE = 0.7
 
+/** 探索格颜色：绿色在浅色矢量底图与暗色卫星影像上都可读 */
+const EXPLORER_COLOR = '#22c55e'
+
+/** 探索格填充透明度：足够分辨范围，又不盖住底图路网与热力线 */
+const EXPLORER_FILL_OPACITY = 0.12
+
+/** 探索格边框透明度 / 线宽 */
+const EXPLORER_BORDER_OPACITY = 0.35
+const EXPLORER_BORDER_WEIGHT = 1
+
+/** 最大正方形高亮轮廓：更亮更粗，便于在密集色块中认出 */
+const EXPLORER_EMPHASIS_OPACITY = 0.9
+const EXPLORER_EMPHASIS_WEIGHT = 2
+
+/**
+ * 绘制降级阈值：超过该瓦片数时不再逐格画矩形，只画最大连通块与最大正方形的
+ * 外包矩形，避免一次创建上万个 Leaflet Path 卡死页面。统计数字不受影响。
+ */
+const EXPLORER_RENDER_LIMIT = 5000
+
+/** 探索格专用地图 pane：z-index 低于 overlayPane(400)，色块压在轨迹线下方 */
+const EXPLORER_PANE = 'heatmap-explorer-pane'
+
+/** 探索格 pane 的 z-index（tilePane 200 < 350 < overlayPane 400） */
+const EXPLORER_PANE_Z_INDEX = 350
+
 /** 经纬度元组（Leaflet 坐标） */
 type LatLng = [number, number]
 
@@ -85,6 +123,190 @@ function FitAllBounds({ tracks }: { tracks: LatLng[][] }) {
 }
 
 /**
+ * 当前环境是否支持 Canvas 2D（jsdom 等无 canvas 实现的环境返回 false）。
+ * 不支持时降级到 SVG renderer，绘制结果一致、只是瓦片数多时性能差一些。
+ */
+function supportsCanvasRendering(): boolean {
+  // jsdom 只有 getContext 的空实现（调用会打印 Not implemented），
+  // CanvasRenderingContext2D 不存在即可判定为不支持，直接降级
+  if (typeof CanvasRenderingContext2D === 'undefined') {
+    return false
+  }
+  try {
+    return document.createElement('canvas').getContext('2d') !== null
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 创建探索格专用 renderer（优先 Canvas：上万个矩形只产生一个 canvas 节点）。
+ */
+function createExplorerRenderer(): Renderer {
+  return supportsCanvasRendering()
+    ? canvas({ padding: 0.5, pane: EXPLORER_PANE })
+    : svg({ padding: 0.5, pane: EXPLORER_PANE })
+}
+
+/**
+ * 求一批瓦片的外包矩形（瓦片坐标）。
+ *
+ * @param tiles 瓦片列表
+ * @returns 外包矩形；空列表返回 undefined
+ */
+function tileListBounds(
+  tiles: readonly ExplorerTile[],
+): { minX: number; minY: number; maxX: number; maxY: number } | undefined {
+  if (tiles.length === 0) {
+    return undefined
+  }
+  let minX = Number.POSITIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  for (const tile of tiles) {
+    minX = Math.min(minX, tile.x)
+    minY = Math.min(minY, tile.y)
+    maxX = Math.max(maxX, tile.x)
+    maxY = Math.max(maxY, tile.y)
+  }
+  return { minX, minY, maxX, maxY }
+}
+
+/** 探索格图层参数 */
+interface ExplorerLayerProps {
+  /** 是否显示 */
+  enabled: boolean
+
+  /** 探索瓦片汇总结果（useMemo 稳定引用） */
+  explorer: ExplorerBuildResult
+
+  /** 绘制坐标系：null = WGS-84，否则投影到对应底图坐标系 */
+  projectTo: CoordinateSystem | null
+}
+
+/**
+ * 探索格图层（MapContainer 子组件）。
+ *
+ * 性能约定：
+ * - 用单个 Canvas renderer 承载全部矩形，不为每个瓦片创建 react-leaflet 组件；
+ * - 矩形 interactive: false，不参与命中测试；
+ * - 瓦片超过 EXPLORER_RENDER_LIMIT 时降级为「最大连通块 + 最大正方形」两个
+ *   外包矩形（统计数字仍来自完整集合），避免上万个 Path 卡死页面；
+ * - 开关关闭 / 组件卸载时移除全部矩形与 renderer。
+ *
+ * @param props 图层参数
+ */
+function ExplorerLayer({ enabled, explorer, projectTo }: ExplorerLayerProps) {
+  const map = useMap()
+
+  useEffect(() => {
+    if (!enabled || explorer.tileCount === 0) {
+      return undefined
+    }
+
+    // 专用 pane：压在轨迹线（overlayPane，z-index 400）下方
+    if (map.getPane(EXPLORER_PANE) === undefined) {
+      const pane = map.createPane(EXPLORER_PANE)
+      pane.style.zIndex = String(EXPLORER_PANE_Z_INDEX)
+      pane.style.pointerEvents = 'none'
+    }
+
+    const renderer = createExplorerRenderer()
+    const layers: Rectangle[] = []
+
+    // 瓦片边界是 WGS-84；底图为 GCJ-02 时逐角投影，保证色块与轨迹/底图对齐
+    const toDisplay = (latitude: number, longitude: number) =>
+      projectTo === null
+        ? { latitude, longitude }
+        : projectPoint({ latitude, longitude }, { to: projectTo })
+
+    /**
+     * 添加一个瓦片矩形（可跨多格，用于正方形/连通块外包框）。
+     *
+     * @param minX 左列
+     * @param minY 上行
+     * @param maxX 右列
+     * @param maxY 下行
+     * @param options fill = 是否填充；emphasized = 是否用高亮描边
+     */
+    const addArea = (
+      minX: number,
+      minY: number,
+      maxX: number,
+      maxY: number,
+      options: { fill: boolean; emphasized: boolean },
+    ) => {
+      const topLeft = tileBounds({ x: minX, y: minY })
+      const bottomRight = tileBounds({ x: maxX, y: maxY })
+      const northWest = toDisplay(topLeft.north, topLeft.west)
+      const southEast = toDisplay(bottomRight.south, bottomRight.east)
+      const layer = rectangle(
+        [
+          [northWest.latitude, northWest.longitude],
+          [southEast.latitude, southEast.longitude],
+        ],
+        {
+          renderer,
+          pane: EXPLORER_PANE,
+          interactive: false,
+          bubblingMouseEvents: false,
+          color: EXPLORER_COLOR,
+          weight: options.emphasized ? EXPLORER_EMPHASIS_WEIGHT : EXPLORER_BORDER_WEIGHT,
+          opacity: options.emphasized ? EXPLORER_EMPHASIS_OPACITY : EXPLORER_BORDER_OPACITY,
+          fill: options.fill,
+          fillColor: EXPLORER_COLOR,
+          fillOpacity: EXPLORER_FILL_OPACITY,
+        },
+      )
+      layer.addTo(map)
+      layers.push(layer)
+    }
+
+    if (explorer.tileCount > EXPLORER_RENDER_LIMIT) {
+      // 降级：只画外包轮廓（最大连通块可能为空，此时只画正方形）
+      const cluster = tileListBounds(explorer.clusterTiles)
+      if (cluster !== undefined) {
+        addArea(cluster.minX, cluster.minY, cluster.maxX, cluster.maxY, {
+          fill: false,
+          emphasized: false,
+        })
+      }
+      if (explorer.square !== undefined) {
+        const square = explorer.square
+        addArea(square.x, square.y, square.x + square.size - 1, square.y + square.size - 1, {
+          fill: false,
+          emphasized: true,
+        })
+      }
+    } else {
+      for (const tile of explorer.tiles) {
+        addArea(tile.x, tile.y, tile.x, tile.y, { fill: true, emphasized: false })
+      }
+      // 最大正方形额外描一圈高亮边，便于在密集色块中定位
+      if (explorer.square !== undefined) {
+        const square = explorer.square
+        addArea(square.x, square.y, square.x + square.size - 1, square.y + square.size - 1, {
+          fill: false,
+          emphasized: true,
+        })
+      }
+    }
+
+    return () => {
+      for (const layer of layers) {
+        map.removeLayer(layer)
+      }
+      if (map.hasLayer(renderer)) {
+        map.removeLayer(renderer)
+      }
+    }
+  }, [map, enabled, explorer, projectTo])
+
+  return null
+}
+
+/**
  * 骑行热力图页面。
  */
 function HeatmapPage() {
@@ -94,6 +316,8 @@ function HeatmapPage() {
   const [sourceIndex, setSourceIndex] = useState(() => loadStoredSourceIndex())
   // 底图模式（正常 / 卫星 / 卫星+路网）：与详情页共用同一份记忆
   const [mapMode, setMapMode] = useMapMode()
+  // 是否叠加探索格图层（不持久化，进页默认关闭）
+  const [showExplorer, setShowExplorer] = useState(false)
   // 全屏包裹层引用：全屏按钮对包裹层调用 Fullscreen API
   const wrapperRef = useRef<HTMLDivElement>(null)
   // 当前数据源的活动仓库（源切换 → 实例变化 → 重新加载）
@@ -205,22 +429,41 @@ function HeatmapPage() {
     storeSourceIndex(1)
   }, [])
 
+  // 当前底图坐标系（高德 GCJ-02 / OSM WGS-84）
+  const baseSystem = mapSystem(sourceIndex)
+
   // 展示轨迹：缓存中的轨迹已统一为 WGS-84，渲染前投影到底图坐标系；
   // 转换仅作用于渲染，缓存中的 WGS-84 元组保持不变
   const displayTracks = useMemo(() => {
-    if (mapSystem(sourceIndex) === 'wgs84') {
+    if (baseSystem === 'wgs84') {
       return tracks
     }
     return tracks.map((track) =>
       track.map(([lat, lng]) => {
-        const point = projectPoint({ longitude: lng, latitude: lat }, { to: mapSystem(sourceIndex) })
+        const point = projectPoint({ longitude: lng, latitude: lat }, { to: baseSystem })
         return [point.latitude, point.longitude] as LatLng
       }),
     )
-  }, [tracks, sourceIndex])
+  }, [tracks, baseSystem])
 
   // 区域覆盖统计（0.01° ≈ 1km 网格，骑过即覆盖，重复不计）
   const coverage = useMemo(() => buildGridCoverage(tracks), [tracks])
+
+  // 探索瓦片统计：基于已过滤的 WGS-84 骑行轨迹（tracks 已由 listCyclingSummaries 过滤）。
+  // Leaflet 元组是 [lat, lng]，这里转成领域字段命名后交给纯函数模块。
+  const explorer = useMemo(
+    () =>
+      buildExplorer(
+        tracks.map((track) =>
+          track.map(([latitude, longitude]) => ({ latitude, longitude })),
+        ),
+      ),
+    [tracks],
+  )
+
+  // 无正方形时显示 —（缺失 ≠ 0，不伪造 0×0）
+  const squareLabel =
+    explorer.square === undefined ? '—' : `${explorer.square.size}×${explorer.square.size}`
 
   // 卫星底图是暗色影像：热力线需换亮紫并提高不透明度，否则 45% 的深紫几乎看不出
   const isSatellite = mapMode !== 'normal'
@@ -237,8 +480,26 @@ function HeatmapPage() {
         <>
           <p className="heatmap-page__summary">
             共 {tracks.length} 条轨迹，已探索 {coverage.cellCount} 个 1km 网格（约{' '}
-            {coverage.areaKm2} km²），骑得越多的路段颜色越深
+            {coverage.areaKm2} km²）；zoom-14 瓦片 {explorer.tileCount} 个，最大连通块{' '}
+            {explorer.clusterSize} 块，最大正方形 {squareLabel}，骑得越多的路段颜色越深
           </p>
+          {/* 探索格开关放在地图上方的小工具条里，避免与全屏/底图/缩放控件相互遮挡 */}
+          <div className="heatmap-page__toolbar">
+            <button
+              type="button"
+              className="heatmap-page__explorer-toggle"
+              aria-pressed={showExplorer}
+              title={showExplorer ? '隐藏探索格图层' : '在地图上叠加 zoom-14 探索瓦片'}
+              onClick={() => setShowExplorer((value) => !value)}
+            >
+              显示探索格
+            </button>
+            {showExplorer && explorer.tileCount > EXPLORER_RENDER_LIMIT && (
+              <span className="heatmap-page__explorer-hint">
+                探索瓦片超过 {EXPLORER_RENDER_LIMIT} 个，已降级为只显示最大连通块与最大正方形范围
+              </span>
+            )}
+          </div>
           {/* 地图区块独立兜底：Leaflet 渲染/瓦片异常只降级这块，页面标题与摘要仍在 */}
           <SectionBoundary scope="热力图地图" title="地图渲染失败" description="轨迹数据已加载，但地图组件出错。重试通常可恢复。">
             <div className="heatmap-page__map-wrapper map-fullscreen-wrapper" ref={wrapperRef}>
@@ -259,6 +520,11 @@ function HeatmapPage() {
                     }}
                   />
                 ))}
+                <ExplorerLayer
+                  enabled={showExplorer}
+                  explorer={explorer}
+                  projectTo={baseSystem === 'wgs84' ? null : baseSystem}
+                />
                 <FitAllBounds tracks={displayTracks} />
                 <FullscreenSync />
                 <ZoomControlBottomRight />

@@ -1,0 +1,86 @@
+/**
+ * 区间分析卡样式。
+ * 颜色全部取全局语义变量，深浅主题共用；左侧琥珀色描边与地图选区高亮同色。
+ */
+.selection-summary {
+  padding: 16px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid #f59e0b;
+  border-radius: 12px;
+}
+
+.selection-summary__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.selection-summary__title {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.selection-summary__hint {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.selection-summary__clear {
+  flex: none;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.selection-summary__clear:hover {
+  color: var(--text);
+  border-color: var(--text-secondary);
+}
+
+/* 指标网格：桌面多列，窄屏自动降到两列/一列 */
+.selection-summary__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+
+.selection-summary__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.selection-summary__label {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.selection-summary__value {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .selection-summary__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

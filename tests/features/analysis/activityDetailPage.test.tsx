@@ -139,6 +139,16 @@ describe('活动详情页训练分析集成', () => {
     expect(within(toggles).getByRole('button', { name: '海拔' })).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('数据曲线卡提供区间拖选开关（详情页已接线）', async () => {
+    await repo.addActivity(makeActivity('act-1', [100, 200, 300, 200, 100], [120, 140, 160, 150, 130]))
+    renderPage()
+
+    const button = await screen.findByRole('button', { name: '区间' })
+    expect(button).toHaveAttribute('aria-pressed', 'false')
+    await user.click(button)
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+  })
+
   it('有 Strava 描述时标题下方展示描述', async () => {
     await repo.addActivity(
       makeActivity('act-1', [100, 200], [120, 140], { name: '晨骑', description: '去程休闲骑，返程被拉爆' }),

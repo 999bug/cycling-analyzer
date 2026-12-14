@@ -8,7 +8,12 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { buildTrainingPlan, type TrainingPhase, type TrainingPlanWeek } from '@/features/training/plan'
-import { buildDailyTss, buildTrainingStatus } from '@/features/analysis/trainingStatus'
+import { buildTrainingStatus } from '@/features/analysis/trainingStatus'
+import {
+  buildDailyLoad,
+  hasHeartRateLoadSource,
+  hasPowerLoadSource,
+} from '@/features/analysis/trainingLoad'
 import { getEffectiveProfile } from '@/features/settings/effectiveProfile'
 import { backfillNormalizedPower } from '@/features/analysis/backfillNormalizedPower'
 import { useActivityRepository } from '@/hooks/useActivityRepository'
@@ -40,38 +45,42 @@ function TrainingPlanPage() {
   const [eventDate, setEventDate] = useState('')
   const [ctlInput, setCtlInput] = useState('')
   const [ctlLoading, setCtlLoading] = useState(true)
-  /** 未配置 FTP：CTL 无法自动读取，需提示用户手动填写（否则输入框静默留空） */
-  const [ctlNoFtp, setCtlNoFtp] = useState(false)
+  /** 未配置 FTP 或完整心率：CTL 无法自动读取，需提示用户手动填写（否则输入框静默留空） */
+  const [ctlNoProfile, setCtlNoProfile] = useState(false)
   const [plan, setPlan] = useState<TrainingPlanWeek[] | null>(null)
   // 订阅导入结果：数据导入完成后刷新 CTL
   const repository = useActivityRepository()
   const source = useDataSourceStore(selectEffectiveSource)
 
-  // 加载当前体能（CTL）：需 FTP 配置；作者源直接读快照摘要
+  // 加载当前体能（CTL）：功率（FTP）或心率（最大 + 静息）任一口径可用即可；
+  // 作者源直接读快照摘要
   const loadCtl = useCallback(() => {
     let cancelled = false
     void (async () => {
       setCtlLoading(true)
       try {
         const profile = await getEffectiveProfile(source)
-        const ftp = profile.ftp
+        const hasPowerMethod = hasPowerLoadSource(profile)
+        const hasHeartRateMethod = hasHeartRateLoadSource(profile)
         if (cancelled) {
           return
         }
-        if (ftp === undefined || ftp <= 0) {
-          setCtlNoFtp(true)
+        if (!hasPowerMethod && !hasHeartRateMethod) {
+          setCtlNoProfile(true)
           setCtlLoading(false)
           return
         }
-        setCtlNoFtp(false)
-        if (source === 'local') {
+        setCtlNoProfile(false)
+        // 历史活动 NP 回填只在功率口径可用时才有意义（幂等写操作，仅本地源执行）
+        if (source === 'local' && hasPowerMethod) {
           await backfillNormalizedPower(getActivityRepository('local') as DexieActivityRepository)
         }
         const summaries = await listCyclingSummaries(repository)
         if (cancelled) {
           return
         }
-        const status = buildTrainingStatus(buildDailyTss(summaries, ftp))
+        const result = buildDailyLoad(summaries, profile)
+        const status = buildTrainingStatus(result.daily)
         const current = status.length > 0 ? status[status.length - 1].ctl : undefined
         if (current !== undefined) {
           setCtlInput(String(Math.round(current)))
@@ -162,7 +171,7 @@ function TrainingPlanPage() {
             step={1}
             onChange={(e) => setCtlInput(e.target.value)}
             required
-            placeholder={ctlLoading ? '读取中…' : '未配置 FTP 时可手动填写'}
+            placeholder={ctlLoading ? '读取中…' : '未配置 FTP 或心率时可手动填写'}
           />
         </label>
         <button type="submit" className="training-plan__submit">
@@ -170,11 +179,11 @@ function TrainingPlanPage() {
         </button>
       </form>
 
-      {ctlNoFtp && (
+      {ctlNoProfile && (
         <p className="training-plan__message" role="status">
-          {`未设置 FTP，当前体能（CTL）无法自动读取，请手动填写；`}
+          {'未配置 FTP 或完整心率配置（最大心率 + 静息心率），当前体能（CTL）无法自动读取，请手动填写；'}
           <Link to="/settings#settings-profile">「更多 → 个人信息」</Link>
-          {'配置 FTP 后可自动带入。'}
+          {'配置后可自动带入。'}
         </p>
       )}
 

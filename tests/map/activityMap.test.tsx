@@ -77,6 +77,69 @@ describe('活动轨迹地图', () => {
   })
 })
 
+describe('区间选区高亮与视野适配', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  /** 五点轨迹（每 10 秒一点），供区间截取 */
+  const FIVE_POINTS: RoutePoint[] = [0, 1, 2, 3, 4].map((index) => ({
+    timestamp: index * 10,
+    latitude: 31.2 + index * 0.001,
+    longitude: 121.5 + index * 0.001,
+  }))
+
+  it('传入 selection 时在轨迹之上渲染琥珀色高亮折线', () => {
+    const { container } = render(
+      <ActivityMap points={FIVE_POINTS} selection={{ startTimestamp: 10, endTimestamp: 30 }} />,
+    )
+
+    const highlight = Array.from(
+      container.querySelectorAll('.leaflet-overlay-pane path'),
+    ).find((path) => path.getAttribute('stroke') === '#f59e0b')
+    expect(highlight).not.toBeUndefined()
+    expect(highlight).toHaveAttribute('stroke-width', '6')
+    expect(highlight).toHaveAttribute('stroke-opacity', '0.9')
+  })
+
+  it('新区间变化时 fitBounds 到该段（padding 32 / animate true），清除时不重置视野', () => {
+    const fitBounds = vi.spyOn(LeafletMap.prototype, 'fitBounds')
+    const { rerender } = render(<ActivityMap points={FIVE_POINTS} />)
+
+    rerender(<ActivityMap points={FIVE_POINTS} selection={{ startTimestamp: 10, endTimestamp: 30 }} />)
+
+    const fitCall = fitBounds.mock.calls.find(
+      ([, options]) => (options as { animate?: boolean } | undefined)?.animate === true,
+    )
+    expect(fitCall).toBeDefined()
+    // 闭区间 10~30 覆盖 t=10/20/30 三个点
+    expect(fitCall![0]).toHaveLength(3)
+    expect(fitCall![1]).toEqual(expect.objectContaining({ padding: [32, 32], animate: true }))
+
+    const callsAfterSelect = fitBounds.mock.calls.length
+    rerender(<ActivityMap points={FIVE_POINTS} />)
+    expect(fitBounds.mock.calls.length).toBe(callsAfterSelect)
+  })
+
+  it('区间内不足 2 点时不高亮也不适配视野', () => {
+    const fitBounds = vi.spyOn(LeafletMap.prototype, 'fitBounds')
+    const { container } = render(
+      <ActivityMap points={FIVE_POINTS} selection={{ startTimestamp: 10, endTimestamp: 15 }} />,
+    )
+
+    expect(
+      Array.from(container.querySelectorAll('.leaflet-overlay-pane path')).some(
+        (path) => path.getAttribute('stroke') === '#f59e0b',
+      ),
+    ).toBe(false)
+    expect(
+      fitBounds.mock.calls.some(
+        ([, options]) => (options as { animate?: boolean } | undefined)?.animate === true,
+      ),
+    ).toBe(false)
+  })
+})
+
 describe('尺寸变化时重新适配视野', () => {
   afterEach(() => {
     vi.restoreAllMocks()

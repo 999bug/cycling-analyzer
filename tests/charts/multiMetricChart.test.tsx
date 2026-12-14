@@ -239,6 +239,102 @@ describe('MultiMetricChart', () => {
     expect(screen.getByRole('button', { name: '时间' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: '距离' })).toHaveAttribute('aria-pressed', 'false')
   })
+
+  it('提供 onSelectionChange 时显示区间开关，可切换 aria-pressed 并隐藏 Brush', async () => {
+    mockChartLayout()
+    const { container } = render(
+      <MultiMetricChart records={makeRecords()} onSelectionChange={vi.fn()} />,
+    )
+
+    const button = screen.getByRole('button', { name: '区间' })
+    expect(button).toHaveAttribute('aria-pressed', 'false')
+    // 非区间模式保留底部 Brush（缩略轴）
+    await waitFor(() => {
+      expect(container.querySelector('.recharts-brush')).not.toBeNull()
+    })
+
+    fireEvent.click(button)
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+    // 区间拖选模式隐藏 Brush，避免两者抢同一底部拖拽手势
+    expect(container.querySelector('.recharts-brush')).toBeNull()
+
+    fireEvent.click(button)
+    expect(button).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('未提供 onSelectionChange 或静态视图时不显示区间开关', () => {
+    mockChartLayout()
+    const { unmount } = render(<MultiMetricChart records={makeRecords()} />)
+    expect(screen.queryByRole('button', { name: '区间' })).not.toBeInTheDocument()
+    unmount()
+
+    render(
+      <MultiMetricChart records={makeRecords()} staticView onSelectionChange={vi.fn()} />,
+    )
+    expect(screen.queryByRole('button', { name: '区间' })).not.toBeInTheDocument()
+  })
+
+  it('外部传入 selection 时按时间戳回显持久选区色带', async () => {
+    mockChartLayout()
+    const { container } = render(
+      <MultiMetricChart
+        records={makeRecords()}
+        selection={{ startTimestamp: 10, endTimestamp: 30 }}
+        onSelectionChange={vi.fn()}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(container.querySelector('.recharts-reference-area')).not.toBeNull()
+    })
+  })
+
+  it('区间模式下拖拽下发起止时间戳，单击清除选区', async () => {
+    mockChartLayout()
+    const onSelectionChange = vi.fn()
+    const onHover = vi.fn()
+    const { container } = render(
+      <MultiMetricChart
+        records={makeRecords()}
+        onHover={onHover}
+        onSelectionChange={onSelectionChange}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('.recharts-area-curve').length).toBeGreaterThan(0)
+    })
+    fireEvent.click(screen.getByRole('button', { name: '区间' }))
+    const wrapper = container.querySelector('.recharts-wrapper') as Element
+
+    // recharts 3 的悬停下标经 rAF 异步更新：先移动等 Tooltip 命中首点再按下，
+    // 端点处重复一次移动，确保拖动终点读到的是最新下标（真实拖拽也是连续移动）
+    fireEvent.mouseMove(wrapper, { clientX: 80, clientY: 110 })
+    await waitFor(() => {
+      expect(onHover).toHaveBeenCalledWith(0)
+    })
+    fireEvent.mouseDown(wrapper, { clientX: 80, clientY: 110 })
+    fireEvent.mouseMove(wrapper, { clientX: 720, clientY: 110 })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="multi-metric-tooltip"]')).toHaveTextContent(
+        '400 m',
+      )
+    })
+    fireEvent.mouseMove(wrapper, { clientX: 720, clientY: 110 })
+    fireEvent.mouseUp(wrapper, { clientX: 720, clientY: 110 })
+
+    await waitFor(() => {
+      expect(onSelectionChange).toHaveBeenCalledWith({ startTimestamp: 0, endTimestamp: 40 })
+    })
+
+    // 单击（起止同点）清除外部选区
+    fireEvent.mouseDown(wrapper, { clientX: 400, clientY: 110 })
+    fireEvent.mouseUp(wrapper, { clientX: 400, clientY: 110 })
+
+    await waitFor(() => {
+      expect(onSelectionChange).toHaveBeenLastCalledWith(undefined)
+    })
+  })
 })
 
 describe('MULTI_METRIC_META', () => {

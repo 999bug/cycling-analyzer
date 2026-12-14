@@ -2,15 +2,17 @@
  * 训练状态（Fitness / Fatigue / Form）计算（规格 §39 P2）。
  *
  * 标准模型（TrainingPeaks / Banister）：
- * - 每日 TSS：由活动标准化功率与当前 FTP 现算（NP 原始、TSS 随 FTP 调整自动重算）
- * - CTL（Fitness）= 每日 TSS 的 42 天指数加权平均
- * - ATL（Fatigue）= 每日 TSS 的 7 天指数加权平均
+ * - 每日负荷：见 `trainingLoad.buildDailyLoad`——功率 TSS 优先，无功率时心率
+ *   TRIMP 兜底并折算到同一 TSS 口径
+ * - CTL（Fitness）= 每日负荷的 42 天指数加权平均
+ * - ATL（Fatigue）= 每日负荷的 7 天指数加权平均
  * - TSB（Form）= 前一日 CTL − 前一日 ATL
  *
- * 无 FTP 配置或无功率数据的活动不参与计算（不伪造，规格 §26）；
+ * 本模块只负责 EWMA 递推；负荷来源与缺失判断在 `trainingLoad`。
+ * 无可用配置或数据的活动不参与计算（不伪造，规格 §26）；
  * NP 缺失的历史活动由调用方回填后再计算。
  */
-import { calculateIntensityFactor, calculateTss } from '@/features/analysis/intensity'
+import { buildDailyLoad } from '@/features/analysis/trainingLoad'
 import { localDateKey } from '@/utils/format'
 
 /** CTL 指数加权时间常数（天） */
@@ -51,7 +53,10 @@ export interface TssActivity {
 }
 
 /**
- * 聚合每日 TSS：同一自然日多次活动累加，无 NP 的活动跳过。
+ * 聚合每日 TSS（历史功率口径入口，保留给现有调用与测试）。
+ *
+ * 训练状态的新入口是 `trainingLoad.buildDailyLoad`（功率优先、心率 TRIMP 兜底）；
+ * 此处委托其功率分支，确保 TSS 公式与「无 NP 跳过」口径只有一处实现。
  *
  * @param activities 全部活动摘要
  * @param ftp 功能阈值功率（W）
@@ -61,30 +66,14 @@ export function buildDailyTss(
   activities: readonly TssActivity[],
   ftp: number,
 ): Map<string, number> {
-  const daily = new Map<string, number>()
-  for (const activity of activities) {
-    if (activity.normalizedPower === undefined) {
-      continue
-    }
-    const intensityFactor = calculateIntensityFactor(activity.normalizedPower, ftp)
-    const tss =
-      intensityFactor === undefined
-        ? undefined
-        : calculateTss(activity.duration, intensityFactor, ftp)
-    if (tss === undefined) {
-      continue
-    }
-    const dateKey = localDateKey(new Date(activity.startTime))
-    daily.set(dateKey, (daily.get(dateKey) ?? 0) + tss)
-  }
-  return daily
+  return buildDailyLoad(activities, { ftp }).daily
 }
 
 /**
  * 计算训练状态序列：从首个有 TSS 的日期迭代至参考日，EWMA 递推 CTL/ATL。
  * 返回最后 days 天的数据点；无任何 TSS 数据时返回空数组。
  *
- * @param dailyTss 每日 TSS（buildDailyTss 输出）
+ * @param dailyTss 每日负荷（buildDailyLoad / buildDailyTss 输出）
  * @param days 返回的天数（默认 90）
  * @param now 参考时间（默认当前时间，测试可注入固定时间）
  * @returns 按日期升序的训练状态点

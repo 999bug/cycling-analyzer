@@ -1,0 +1,233 @@
+/**
+ * 「本次更新」引导弹窗样式。
+ * 颜色取全局语义令牌，深浅主题共用；品牌色只用于顶部强调、序号与主按钮。
+ */
+
+.update-guide-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: color-mix(in srgb, var(--bg) 76%, transparent);
+  backdrop-filter: blur(3px);
+}
+
+.update-guide {
+  position: relative;
+  width: min(600px, 100%);
+  max-height: min(86vh, 760px);
+  overflow-y: auto;
+  padding: 28px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  box-shadow: var(--shadow-md, 0 12px 40px rgb(0 0 0 / 40%));
+  animation: update-guide-in 0.18s ease-out;
+}
+
+/* 顶部品牌色细条：让弹窗从背景中浮出来 */
+.update-guide::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  border-radius: var(--radius-lg, 12px) var(--radius-lg, 12px) 0 0;
+  background: linear-gradient(90deg, var(--primary), transparent 82%);
+}
+
+@keyframes update-guide-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.update-guide__close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.update-guide__close:hover {
+  color: var(--text);
+  border-color: var(--text-tertiary);
+}
+
+.update-guide__header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-right: 36px;
+}
+
+.update-guide__eyebrow {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+
+.update-guide__version {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.update-guide__date {
+  color: var(--text-tertiary, var(--text-secondary));
+  font-size: 12px;
+}
+
+.update-guide__title {
+  margin: 14px 0 0;
+  color: var(--text);
+  font-size: 22px;
+  line-height: 1.35;
+}
+
+.update-guide__desc {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.update-guide__features {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.update-guide__feature {
+  display: flex;
+  gap: 14px;
+  padding: 14px 16px;
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.update-guide__index {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.update-guide__feature-text {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.update-guide__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 22px;
+}
+
+.update-guide__link {
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.update-guide__link:hover {
+  color: var(--text);
+}
+
+.update-guide__start {
+  padding: 10px 24px;
+  border: none;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.update-guide__start:hover {
+  filter: brightness(1.05);
+}
+
+.update-guide__start:focus-visible,
+.update-guide__close:focus-visible,
+.update-guide__link:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+@media (max-width: 520px) {
+  .update-guide-overlay {
+    padding: 12px;
+  }
+
+  .update-guide {
+    padding: 22px 18px;
+    max-height: 90vh;
+  }
+
+  .update-guide__title {
+    font-size: 19px;
+  }
+
+  .update-guide__feature {
+    padding: 12px 13px;
+  }
+
+  .update-guide__footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .update-guide__start {
+    width: 100%;
+  }
+
+  .update-guide__link {
+    text-align: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-guide {
+    animation: none;
+  }
+}

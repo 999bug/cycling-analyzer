@@ -2,9 +2,9 @@
  * 训练状态区块（规格 §39 P2）：Fitness（CTL）/ Fatigue（ATL）/ Form（TSB）
  * 当前值卡片 + 近 90 天负荷趋势图。
  *
- * 数据流：设置（FTP）→ 历史活动 NP 回填（幂等）→ 摘要聚合每日 TSS →
- * EWMA 递推 CTL/ATL。依赖 FTP 与功率数据（规格 §26 不伪造）：
- * 无 FTP 显示设置引导，无功率数据显示导入提示。
+ * 数据流：设置（FTP / 心率）→ 历史活动 NP 回填（幂等）→ 摘要聚合每日负荷 →
+ * EWMA 递推 CTL/ATL。负荷功率优先、心率 TRIMP 兜底（`trainingLoad.buildDailyLoad`），
+ * 不伪造（规格 §25/§26）：两种配置都缺失时给设置引导，有配置但骑车缺数据时给导入提示。
  */
 import { useEffect, useState } from 'react'
 import {
@@ -22,11 +22,12 @@ import { DexieActivityRepository } from '@/storage/repositories/activityReposito
 import { getEffectiveProfile } from '@/features/settings/effectiveProfile'
 import { TRAINING_LINE_COLORS } from '@/theme/colors'
 import { backfillNormalizedPower } from '@/features/analysis/backfillNormalizedPower'
+import { buildTrainingStatus, type TrainingStatusPoint } from '@/features/analysis/trainingStatus'
 import {
-  buildDailyTss,
-  buildTrainingStatus,
-  type TrainingStatusPoint,
-} from '@/features/analysis/trainingStatus'
+  buildDailyLoad,
+  hasHeartRateLoadSource,
+  hasPowerLoadSource,
+} from '@/features/analysis/trainingLoad'
 import { useImportStore } from '@/stores/importStore'
 import { useActivityRepository } from '@/hooks/useActivityRepository'
 import MetricHelp from '@/components/MetricHelp'
@@ -73,7 +74,13 @@ const METRIC_HELP_ITEMS = [
   },
   {
     name: '训练压力分数（TSS）',
-    description: '= 时长（秒）× IF² × 100 ÷ 3600，以 IF=1 骑行 1 小时为 100 分，衡量单次骑行的训练负荷。',
+    description:
+      '功率口径 = 时长（秒）× IF² × 100 ÷ 3600，以 IF=1 骑行 1 小时为 100 分；无功率数据时按心率 TRIMP 折算到同一 100 分口径。',
+  },
+  {
+    name: '心率负荷（TRIMP）',
+    description:
+      '未设置 FTP 或骑行无功率数据时，用平均心率相对储备心率（最大心率 − 静息心率）的强度按 Banister TRIMP 估算，并缩放到「1 小时阈值心率 = 100」的 TSS 口径；功率数据存在时始终优先。',
   },
   {
     name: '标准化功率（NP）',
@@ -86,13 +93,52 @@ const METRIC_HELP_ITEMS = [
 ] as const
 
 /** 加载状态机 */
-type LoadState = 'loading' | 'noFtp' | 'noData' | 'ready' | 'error'
+type LoadState = 'loading' | 'noProfile' | 'noData' | 'ready' | 'error'
 
-/** 状态文案映射（ready 不显示文案；noFtp 走 ProfileSetupHint 引导，带去设置的入口） */
-const STATE_MESSAGES: Record<Exclude<LoadState, 'ready' | 'noFtp'>, string> = {
+/**
+ * 状态文案映射（ready 不显示文案；noProfile 走 ProfileSetupHint 引导）。
+ *
+ * noData 刻意区分于 noProfile：这里配置齐全但骑行本身缺功率/平均心率，
+ * 提示应引导导入含对应数据的骑行，而不是去设置页。
+ */
+const STATE_MESSAGES: Record<Exclude<LoadState, 'ready' | 'noProfile'>, string> = {
   loading: '训练状态计算中…',
-  noData: '暂无功率数据，导入含功率计的骑行后展示训练状态',
+  noData: '暂无可用训练负荷数据：骑行缺少功率与平均心率，导入含功率计或心率数据的骑行后展示训练状态',
   error: '训练状态加载失败',
+}
+
+/** 负荷来源信息（就绪态展示：用了哪种口径、各计多少次、几次未计入） */
+interface LoadSourceInfo {
+  /** 是否配置了功率口径（有效 FTP） */
+  hasPowerMethod: boolean
+
+  /** 是否配置了心率口径（最大心率 + 静息心率） */
+  hasHeartRateMethod: boolean
+
+  /** 按功率计算的骑行次数 */
+  powerRides: number
+
+  /** 按心率估算的骑行次数 */
+  heartRateRides: number
+
+  /** 缺少功率/心率而未计入的骑行次数 */
+  withoutLoad: number
+}
+
+/**
+ * 生成负荷来源计数文案（只列出实际出现的来源，避免「0 次按功率计算」噪音）。
+ *
+ * @param info 负荷来源信息
+ */
+function formatLoadSource(info: LoadSourceInfo): string {
+  const parts: string[] = []
+  if (info.powerRides > 0) {
+    parts.push(`${info.powerRides} 次按功率计算`)
+  }
+  if (info.heartRateRides > 0) {
+    parts.push(`${info.heartRateRides} 次按心率估算`)
+  }
+  return `全部骑行负荷来源：${parts.join('，')}`
 }
 
 /**
@@ -101,6 +147,7 @@ const STATE_MESSAGES: Record<Exclude<LoadState, 'ready' | 'noFtp'>, string> = {
 function TrainingStatusSection() {
   const [state, setState] = useState<LoadState>('loading')
   const [points, setPoints] = useState<readonly TrainingStatusPoint[]>([])
+  const [sourceInfo, setSourceInfo] = useState<LoadSourceInfo | null>(null)
   // 订阅导入结果：数据导入完成后自动刷新（规格 §8）
   const importSummary = useImportStore((s) => s.summary)
   // 当前数据源的活动仓库（源切换 → 实例变化 → 重新加载）
@@ -114,29 +161,40 @@ function TrainingStatusSection() {
       try {
         // 训练配置随源：作者模式用快照 profile（访客无配置也能看训练状态）
         const profile = await getEffectiveProfile(source)
-        const ftp = profile.ftp
+        // 功率（FTP）与心率（最大 + 静息）任一口径可用即可计算负荷
+        const hasPowerMethod = hasPowerLoadSource(profile)
+        const hasHeartRateMethod = hasHeartRateLoadSource(profile)
         if (cancelled) {
           return
         }
-        if (ftp === undefined || ftp <= 0) {
-          setState('noFtp')
+        if (!hasPowerMethod && !hasHeartRateMethod) {
+          setState('noProfile')
           return
         }
         // 历史活动 NP 回填（幂等，无待回填时秒过），随后基于摘要直接聚合；
-        // 回填是写操作，仅本地源执行（快照摘要构建时已含 NP）
-        if (source === 'local') {
+        // 回填是写操作，仅本地源执行（快照摘要构建时已含 NP）。
+        // 没有功率口径时回填不会被消费，跳过以省一次写事务。
+        if (source === 'local' && hasPowerMethod) {
           await backfillNormalizedPower(localRepository)
         }
         const summaries = await listCyclingSummaries(repository)
         if (cancelled) {
           return
         }
-        const status = buildTrainingStatus(buildDailyTss(summaries, ftp))
+        const result = buildDailyLoad(summaries, profile)
+        const status = buildTrainingStatus(result.daily)
         if (status.length === 0) {
           setState('noData')
           return
         }
         setPoints(status)
+        setSourceInfo({
+          hasPowerMethod,
+          hasHeartRateMethod,
+          powerRides: result.powerRides,
+          heartRateRides: result.heartRateRides,
+          withoutLoad: result.withoutLoad,
+        })
         setState('ready')
       } catch (err: unknown) {
         if (!cancelled) {
@@ -154,8 +212,8 @@ function TrainingStatusSection() {
     <section className="training-status" aria-label="训练状态">
       <h2 className="training-status__title">训练状态</h2>
       {state !== 'ready' ? (
-        state === 'noFtp' ? (
-          <ProfileSetupHint field="ftp" source={source} />
+        state === 'noProfile' ? (
+          <ProfileSetupHint field="trainingLoad" source={source} />
         ) : (
           <p className="training-status__message">{STATE_MESSAGES[state]}</p>
         )
@@ -219,6 +277,24 @@ function TrainingStatusSection() {
             <span style={{ color: LINE_COLORS.atl }}>— 疲劳（ATL）</span>
             <span style={{ color: LINE_COLORS.tsb }}>— 状态（TSB）</span>
           </div>
+          {sourceInfo !== null && (
+            <div className="training-status__load-source">
+              {!sourceInfo.hasPowerMethod && sourceInfo.hasHeartRateMethod && (
+                <p className="training-status__message">
+                  未设置 FTP，训练负荷按心率估算（TRIMP）
+                </p>
+              )}
+              {/* 只有功率来源时不显示计数（噪音）；出现心率估算时才需要标注构成 */}
+              {sourceInfo.heartRateRides > 0 && (
+                <p className="training-status__message">{formatLoadSource(sourceInfo)}</p>
+              )}
+              {sourceInfo.withoutLoad > 0 && (
+                <p className="training-status__message">
+                  {`全部骑行中另有 ${sourceInfo.withoutLoad} 次因缺少功率/心率数据或对应配置未计入`}
+                </p>
+              )}
+            </div>
+          )}
           <MetricHelp items={METRIC_HELP_ITEMS} />
         </>
       )}

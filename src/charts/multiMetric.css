@@ -3,6 +3,13 @@
  * 卡片容器复用 charts.css 的 .chart-card 系列，颜色取全局 CSS 变量。
  */
 
+/* 卡片头部右侧控件组：横轴切换 + 区间拖选开关并排 */
+.multi-metric__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* 指标开关行（海拔/速度/心率/踏频/功率/温度 chips） */
 .multi-metric__toggles {
   display: flex;

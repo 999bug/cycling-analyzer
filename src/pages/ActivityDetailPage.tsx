@@ -63,6 +63,8 @@ import '@/features/activity/TrackFixPanel.css'
 import { COORDINATE_SYSTEM_LABELS, sourceProfileById } from '@/geo/sourceProfiles'
 import SplitsSection from '@/features/activity/SplitsSection'
 import SegmentsSection from '@/features/activity/SegmentsSection'
+import SelectionSummary from '@/features/activity/SelectionSummary'
+import { buildSelectionStats, type SelectionRange } from '@/features/activity/selectionStats'
 import QualityScoreSection from '@/features/analysis/QualityScoreSection'
 import { computeQualityScore } from '@/features/analysis/qualityScore'
 import { buildSplits } from '@/features/activity/splits'
@@ -320,6 +322,9 @@ function ActivityDetailPage() {
   const [coloring, setColoring] = useState<'none' | ColoringMode>('none')
   // 共享时间轴悬停时间戳（Unix 秒；undefined = 未悬停，地图/图表/剖面统一联动）
   const [hoverTimestamp, setHoverTimestamp] = useState<number>()
+  // 拖选区间（Unix 秒，闭区间；undefined = 无选区）。
+  // 区间统计必须用完整密集 records（不是图表抽稀数据），详见 selectionStats
+  const [selection, setSelection] = useState<SelectionRange>()
   // 深链兜底：当前源找不到该活动，但作者快照中存在（作者数据被隐藏的场景）
   const [authorPeekable, setAuthorPeekable] = useState(false)
   // 当前数据源（切换后重新加载；只读模式控制见渲染分支）
@@ -342,6 +347,9 @@ function ActivityDetailPage() {
         if (cancelled) {
           return
         }
+        // 活动 ID / 数据源切换：新数据到达时丢弃上一个活动的选区，
+        // 避免区间统计/地图高亮串数据（与本次加载结果同一批渲染）
+        setSelection(undefined)
         if (summary === undefined) {
           // 当前源不存在该活动：清空旧状态，避免渲染上一个源/活动的数据
           setActivity(undefined)
@@ -462,6 +470,13 @@ function ActivityDetailPage() {
   // 图表渲染抽稀（性能优化）：万级逐点等距降到 1000 内，SVG 节点数可控；
   // NP/区间/功率曲线/地图/GPX 等计算与导出仍用完整 records
   const chartRecords = useMemo(() => downsampleRecords(records), [records])
+
+  // 区间统计：必须用完整密集 records（运动时长判定依赖相邻采样间隔，
+  // 抽稀后的 chartRecords 会把正常骑行段误判为暂停）
+  const selectionStats = useMemo(
+    () => (selection === undefined ? undefined : buildSelectionStats(records, selection)),
+    [records, selection],
+  )
 
   // 训练分析（渲染层调用纯函数，规格 §26）：标准化功率 + 区间分布 + IF/TSS
   const normalizedPower = useMemo(() => calculateNormalizedPower(records), [records])
@@ -1219,6 +1234,8 @@ function ActivityDetailPage() {
           mapMode={mapMode}
           onMapModeChange={handleMapModeChange}
           distanceUnit={distanceUnit}
+          // 导出录制的舞台不显示区间高亮/取景（成片只录整条轨迹），静态分享视图同理不传
+          selection={videoExportStage ? undefined : selection}
           coordinateSystem={fixPreview?.coordinateSystem ?? activity.coordinateSystem}
           trackOffset={fixPreview?.trackOffset ?? activity.trackOffset}
           compare={
@@ -1251,7 +1268,17 @@ function ActivityDetailPage() {
             records={chartRecords}
             hoverTimestamp={hoverTimestamp}
             onHover={setHoverTimestamp}
+            selection={selection}
+            onSelectionChange={setSelection}
           />
+          {/* 区间统计卡：拖选后出现在曲线与功率曲线之间，地图已同步高亮 */}
+          {selectionStats !== undefined && (
+            <SelectionSummary
+              stats={selectionStats}
+              distanceUnit={distanceUnit}
+              onClear={() => setSelection(undefined)}
+            />
+          )}
           <PowerCurveChart records={records} />
         </DeferredMount>
       </section>
