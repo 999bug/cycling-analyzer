@@ -65,6 +65,12 @@ export default defineConfig(({ command }) => {
             '**/parseWorker-*.js',
             '**/parseTask*.js',
             '**/gpxParser-*.js',
+            // 图表库改为真正按需加载后，同样交给 SWR：首访不预下载 438KB，
+            // 进入仪表盘图表区/图表页时再取，首次在线使用后仍离线可用
+            '**/recharts-*.js',
+            // 静态图文教程（~0.9MB，含 5 张 base64 内嵌图）不是应用壳：打开教程时
+            // 直接走网络，不占首访预缓存；需要离线看教程属于低频场景
+            '**/tutorial/**',
           ],
         },
       }),
@@ -85,8 +91,15 @@ export default defineConfig(({ command }) => {
           // 钉住 recharts 到独立 chunk：rolldown 默认会把多异步页共享的
           // 依赖提升进入口 chunk，导致 recharts（~350KB）拖慢首屏；
           // 显式分组后入口更小，图表 chunk 由各页面按需并行加载。
+          //
+          // React 必须单独成组：否则 recharts 分组会把它一起吸进 recharts chunk，
+          // 所有页面（含纯文字页）都得先下载整个图表库。分组顺序有意义，React 在前。
           codeSplitting: {
             groups: [
+              {
+                name: 'react',
+                test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+              },
               {
                 name: 'recharts',
                 test: /[\\/]node_modules[\\/]recharts[\\/]/,

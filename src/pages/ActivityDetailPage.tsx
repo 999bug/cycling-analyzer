@@ -11,7 +11,7 @@
  * 训练分析在渲染层调用纯函数（records ≤ 万级，性能可接受），
  * 依赖用户配置的 FTP/最大心率（规格 §26：无配置不伪造计算）。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import type { ActivityRecord, TrackOffset } from '@/types/activity'
 import type { CoordinateSystem } from '@/geo/coordinateSystem'
@@ -56,11 +56,9 @@ import {
 } from '@/features/activity/trackVideoExport'
 import { canCaptureTab, requestTabCaptureStream, startPageCapture } from '@/features/activity/pageCaptureExport'
 import type { ReplayExportSession } from '@/map/TrackReplay'
-import VideoExportDialog from '@/features/activity/VideoExportDialog'
-import VideoExportGuide from '@/features/activity/VideoExportGuide'
 import type { VideoCaptionData, VideoExportSettings } from '@/features/activity/videoExportSettings'
 import { cleanTrackDrift } from '@/features/activity/trackCleanup'
-import TrackFixPanel, { type TrackFixPreview } from '@/features/activity/TrackFixPanel'
+import type { TrackFixPreview } from '@/features/activity/TrackFixPanel'
 import '@/features/activity/TrackFixPanel.css'
 import { COORDINATE_SYSTEM_LABELS, sourceProfileById } from '@/geo/sourceProfiles'
 import SplitsSection from '@/features/activity/SplitsSection'
@@ -80,14 +78,12 @@ import RideInsightsSection from '@/features/insights/RideInsightsSection'
 import { buildRecentBaseline } from '@/features/insights/recentBaseline'
 import RideSummaryBanner from '@/features/insights/RideSummaryBanner'
 import AiInsightSection from '@/features/ai/AiInsightSection'
-import ShareStudioModal from '@/features/share/ShareStudioModal'
 import SimilarRidesSection from '@/features/activity/SimilarRidesSection'
 import CompareSection from '@/features/activity/CompareSection'
 import TrainingEffectSection from '@/features/activity/TrainingEffectSection'
 import AchievementsSection from '@/features/activity/AchievementsSection'
 import { detectAchievements } from '@/features/activity/achievements'
 import ActivityMatchedSegments from '@/features/segments/ActivityMatchedSegments'
-import SegmentCreatorDialog from '@/features/segments/SegmentCreatorDialog'
 import { downsampleRecords } from '@/charts/downsample'
 import {
   calculateHeartRateZones,
@@ -143,6 +139,14 @@ const HEART_RATE_ZONE_NAMES: readonly string[] = ['恢复区', '耐力区', '有
 
 /** 功率区间名称（Z1-Z5，按 FTP 百分比） */
 const POWER_ZONE_NAMES: readonly string[] = ['恢复', '耐力', '有氧', '阈值', '冲刺']
+
+// 只在用户主动操作时才打开的弹窗/面板按需加载：分享出图、建段框选、
+// 视频导出等模块不必进入详情页首屏。它们都条件渲染，fallback 用 null 即可。
+const VideoExportDialog = lazy(() => import('@/features/activity/VideoExportDialog'))
+const VideoExportGuide = lazy(() => import('@/features/activity/VideoExportGuide'))
+const TrackFixPanel = lazy(() => import('@/features/activity/TrackFixPanel'))
+const ShareStudioModal = lazy(() => import('@/features/share/ShareStudioModal'))
+const SegmentCreatorDialog = lazy(() => import('@/features/segments/SegmentCreatorDialog'))
 
 /** 加载状态：加载中 / 不存在 / 就绪 / 出错 */
 type LoadState = 'loading' | 'notFound' | 'ready' | 'error'
@@ -866,12 +870,52 @@ function ActivityDetailPage() {
     setFixPanelOpen(false)
   }
 
+  // 单位偏好（设置未加载完成时回退默认公制，规格 §27）
+  const distanceUnit = settings?.units.distance ?? 'km'
+  const timeFormat = settings?.units.timeFormat ?? '24h'
+
   // 提示态：缺 ID / 出错 / 加载中 / 不存在
   if (id === undefined || errorKey === loadKey) {
     return <DetailNotice state="error" />
   }
   if (loadedKey !== loadKey) {
-    return <DetailNotice state="loading" />
+    if (activity === undefined) {
+      return <DetailNotice state="loading" />
+    }
+    // 摘要已到、逐点记录还在后台读取：先给标题与核心指标。
+    // 10 万点活动的全量记录约 15.4MB，逐点读取完成前不再整页白屏；
+    // 地图/图表等依赖逐点数据的区块等 loadedKey 对齐后一次性出现。
+    const loadingMetrics = selectMetrics(buildMetrics(activity, distanceUnit)).coreMetrics
+    return (
+      <div className="activity-detail">
+        <header className="activity-detail__header">
+          <div>
+            <h1 className="activity-detail__title">
+              {activity.name || `${formatDate(activity.startTime)} 骑行`}
+            </h1>
+            <div className="activity-detail__meta">
+              <span className="activity-detail__type">
+                {activityTypeLabel(activity.activityType)}
+              </span>
+              <time className="activity-detail__time">
+                {formatDateTime(activity.startTime, timeFormat)}
+              </time>
+            </div>
+          </div>
+        </header>
+        <section className="activity-detail__stats" aria-label="核心指标">
+          {loadingMetrics.map((metric) => (
+            <div key={metric.label} className="activity-detail__stat-card">
+              <div className="activity-detail__stat-value">{metric.value}</div>
+              <div className="activity-detail__stat-label">{metric.label}</div>
+            </div>
+          ))}
+        </section>
+        <p className="activity-detail__records-loading" role="status">
+          正在加载逐点数据…
+        </p>
+      </div>
+    )
   }
   if (activity === undefined) {
     if (authorPeekable) {
@@ -885,9 +929,6 @@ function ActivityDetailPage() {
   // 来源标签展示「原始来自哪个软件」，与当前坐标系分列：纠偏只改坐标系，不动来源
   const sourceProfile = sourceProfileById(activity.sourceApp)
   const systemLabel = COORDINATE_SYSTEM_LABELS[activity.coordinateSystem ?? 'wgs84']
-  // 单位偏好（设置未加载完成时回退默认公制，规格 §27）
-  const distanceUnit = settings?.units.distance ?? 'km'
-  const timeFormat = settings?.units.timeFormat ?? '24h'
   // 全量指标：基础 10 卡（运动时长/总时长/累计下降等）+ 标准化功率（无功率数据/样本不足时显示 '—'）
   const allMetrics = [
     ...buildMetrics(activity, distanceUnit),
@@ -1187,17 +1228,19 @@ function ActivityDetailPage() {
           }
         />
         {fixPanelOpen && (
-          <TrackFixPanel
-            sourceApp={activity.sourceApp}
-            coordinateSystem={activity.coordinateSystem ?? 'wgs84'}
-            trackOffset={activity.trackOffset}
-            onPreviewChange={handleFixPreview}
-            onSave={handleFixSave}
-            onClose={() => {
-              setFixPreview(undefined)
-              setFixPanelOpen(false)
-            }}
-          />
+          <Suspense fallback={null}>
+            <TrackFixPanel
+              sourceApp={activity.sourceApp}
+              coordinateSystem={activity.coordinateSystem ?? 'wgs84'}
+              trackOffset={activity.trackOffset}
+              onPreviewChange={handleFixPreview}
+              onSave={handleFixSave}
+              onClose={() => {
+                setFixPreview(undefined)
+                setFixPanelOpen(false)
+              }}
+            />
+          </Suspense>
         )}
       </section>
 
@@ -1213,116 +1256,133 @@ function ActivityDetailPage() {
         </DeferredMount>
       </section>
 
-      <SplitsSection records={records} distanceUnit={distanceUnit} />
+      {/* 地图以下的区块同样视口内才挂载：大数据量活动首屏只渲染摘要、洞察与地图，
+          分段/赛段/相似路线/对比/训练区间等重计算区块滚动接近时再算，减少首屏卡顿 */}
+      <DeferredMount minHeight={300} placeholderLabel="每 5 公里分段">
+        <SplitsSection records={records} distanceUnit={distanceUnit} />
+      </DeferredMount>
 
-      <SegmentsSection
-        records={records}
-        distanceUnit={distanceUnit}
-        hoverTimestamp={hoverTimestamp}
-        onHover={setHoverTimestamp}
-      />
-
-      <SimilarRidesSection
-        activityId={id}
-        currentDuration={activity.duration}
-        distanceUnit={distanceUnit}
-      />
-
-      <CompareSection activity={activity} records={records} distanceUnit={distanceUnit} />
-
-      <TrainingEffectSection
-        aerobic={activity.aerobicTrainingEffect}
-        anaerobic={activity.anaerobicTrainingEffect}
-      />
-
-      <TrainingZonesSection
-        heartRateZones={heartRateZones}
-        powerZones={powerZones}
-        hasHeartRateData={hasHeartRateData}
-        hasPowerData={hasPowerData}
-        intensityFactor={intensityFactor}
-        tss={tss}
-        avgHeartRate={activity.avgHeartRate}
-        maxHeartRate={activity.maxHeartRate}
-        minHeartRate={minHeartRate}
-        heartRateRecords={chartRecords}
-        heartRateBaseline={maxHeartRate}
-        ftpBaseline={ftp}
-        profileSource={source}
-      />
-
-      {/* 社媒分享素材弹窗：Canvas 本地出图，无网络请求（规格外延伸功能） */}
-      {shareOpen && activity !== undefined && (
-        <ShareStudioModal
-          activity={activity}
-          records={cleanedRecords.cleaned}
-          distanceUnit={distanceUnit}
-          ftp={ftp}
-          maxHeartRate={maxHeartRate}
-          onClose={() => setShareOpen(false)}
-        />
-      )}
-
-      {/* 地图框选建段弹窗（二期）：截取任意路段，创建后跳转赛段页 */}
-      {segmentCreatorOpen && activity !== undefined && (
-        <SegmentCreatorDialog
-          open
-          onClose={() => setSegmentCreatorOpen(false)}
-          activityName={activity.name || `${formatDate(activity.startTime)} 骑行`}
-          coordinateSystem={activity.coordinateSystem}
-          trackOffset={activity.trackOffset}
+      <DeferredMount minHeight={360} placeholderLabel="匹配赛段">
+        <SegmentsSection
           records={records}
-          startTime={activity.startTime}
-          sourceActivityId={activity.id}
-          activityRepository={repository}
-          sourceIndex={0}
+          distanceUnit={distanceUnit}
+          hoverTimestamp={hoverTimestamp}
+          onHover={setHoverTimestamp}
         />
-      )}
+      </DeferredMount>
 
-      {/* 导出选项面板（方案 B）：录制期间保持打开并展示进度，禁止重复触发 */}
-      {videoDialogOpen && (
-        <VideoExportDialog
-          exporting={exportingVideo}
-          progressLabel={videoProgressLabel}
-          notice={videoExportNotice}
-          captionData={
-            activity !== undefined
-              ? {
-                  distanceMeters: activity.distance,
-                  elevationGainMeters: activity.elevationGain,
-                  movingSeconds: activity.duration,
-                }
-              : undefined
-          }
-          onClose={() => setVideoDialogOpen(false)}
-          onConfirm={handleExportConfirm}
+      <DeferredMount minHeight={300} placeholderLabel="相似骑行">
+        <SimilarRidesSection
+          activityId={id}
+          currentDuration={activity.duration}
+          distanceUnit={distanceUnit}
         />
-      )}
+      </DeferredMount>
 
-      {/* 录制前引导层：说明将要发生什么，并给出「录真实页面 / 不用授权」两个明确选择 */}
-      {exportGuideOpen && (
-        <VideoExportGuide
-          canCapture={canCaptureTab()}
-          exporting={exportingVideo}
-          progressLabel={videoProgressLabel}
-          onClose={() => {
-            setExportGuideOpen(false)
-            pendingExportRef.current = null
-          }}
-          onRecord={() => {
-            const settings = pendingExportRef.current
-            if (settings !== null) {
-              void handleExportVideo(settings, true)
-            }
-          }}
-          onBuiltin={() => {
-            const settings = pendingExportRef.current
-            if (settings !== null) {
-              void handleExportVideo(settings, false)
-            }
-          }}
+      <DeferredMount minHeight={320} placeholderLabel="活动对比">
+        <CompareSection activity={activity} records={records} distanceUnit={distanceUnit} />
+      </DeferredMount>
+
+      <DeferredMount minHeight={180} placeholderLabel="训练效果">
+        <TrainingEffectSection
+          aerobic={activity.aerobicTrainingEffect}
+          anaerobic={activity.anaerobicTrainingEffect}
         />
-      )}
+      </DeferredMount>
+
+      <DeferredMount minHeight={420} placeholderLabel="训练区间">
+        <TrainingZonesSection
+          heartRateZones={heartRateZones}
+          powerZones={powerZones}
+          hasHeartRateData={hasHeartRateData}
+          hasPowerData={hasPowerData}
+          intensityFactor={intensityFactor}
+          tss={tss}
+          avgHeartRate={activity.avgHeartRate}
+          maxHeartRate={activity.maxHeartRate}
+          minHeartRate={minHeartRate}
+          heartRateRecords={chartRecords}
+          heartRateBaseline={maxHeartRate}
+          ftpBaseline={ftp}
+          profileSource={source}
+        />
+      </DeferredMount>
+
+      {/* 以下弹窗都只在用户点击后出现，组件本身按需下载 */}
+      <Suspense fallback={null}>
+        {/* 社媒分享素材弹窗：Canvas 本地出图，无网络请求（规格外延伸功能） */}
+        {shareOpen && activity !== undefined && (
+          <ShareStudioModal
+            activity={activity}
+            records={cleanedRecords.cleaned}
+            distanceUnit={distanceUnit}
+            ftp={ftp}
+            maxHeartRate={maxHeartRate}
+            onClose={() => setShareOpen(false)}
+          />
+        )}
+
+        {/* 地图框选建段弹窗（二期）：截取任意路段，创建后跳转赛段页 */}
+        {segmentCreatorOpen && activity !== undefined && (
+          <SegmentCreatorDialog
+            open
+            onClose={() => setSegmentCreatorOpen(false)}
+            activityName={activity.name || `${formatDate(activity.startTime)} 骑行`}
+            coordinateSystem={activity.coordinateSystem}
+            trackOffset={activity.trackOffset}
+            records={records}
+            startTime={activity.startTime}
+            sourceActivityId={activity.id}
+            activityRepository={repository}
+            sourceIndex={0}
+          />
+        )}
+
+        {/* 导出选项面板（方案 B）：录制期间保持打开并展示进度，禁止重复触发 */}
+        {videoDialogOpen && (
+          <VideoExportDialog
+            exporting={exportingVideo}
+            progressLabel={videoProgressLabel}
+            notice={videoExportNotice}
+            captionData={
+              activity !== undefined
+                ? {
+                    distanceMeters: activity.distance,
+                    elevationGainMeters: activity.elevationGain,
+                    movingSeconds: activity.duration,
+                  }
+                : undefined
+            }
+            onClose={() => setVideoDialogOpen(false)}
+            onConfirm={handleExportConfirm}
+          />
+        )}
+
+        {/* 录制前引导层：说明将要发生什么，并给出「录真实页面 / 不用授权」两个明确选择 */}
+        {exportGuideOpen && (
+          <VideoExportGuide
+            canCapture={canCaptureTab()}
+            exporting={exportingVideo}
+            progressLabel={videoProgressLabel}
+            onClose={() => {
+              setExportGuideOpen(false)
+              pendingExportRef.current = null
+            }}
+            onRecord={() => {
+              const settings = pendingExportRef.current
+              if (settings !== null) {
+                void handleExportVideo(settings, true)
+              }
+            }}
+            onBuiltin={() => {
+              const settings = pendingExportRef.current
+              if (settings !== null) {
+                void handleExportVideo(settings, false)
+              }
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   )
 }

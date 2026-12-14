@@ -620,19 +620,38 @@ function namedChains(ways, names) {
   return chains
 }
 
-/** 解析既有生成文件里的 JSON 数据（合并用），无文件或解析失败返回空 */
+/**
+ * 解析既有生成文件里的 JSON 数据（合并用），无文件或解析失败返回空。
+ *
+ * 兼容两种格式：
+ * - 当前格式：`const XXX_ENCODED: Record<string, string[]> = {...}`（polyline 编码）
+ * - 旧格式：`export const XXX: Record<string, [number, number][][]> = {...}`（坐标数组）
+ *
+ * 返回值可能是编码字符串或坐标数组；`renderTracksFile` 会统一处理。
+ */
 export function readExistingOutput(outFile, exportName) {
   if (!existsSync(outFile)) return {}
   const text = readFileSync(outFile, 'utf8')
-  const marker = `${exportName}: Record<string, [number, number][][]> = `
-  const idx = text.indexOf(marker)
-  if (idx < 0) {
+  const encodedMarker = `const ${exportName}_ENCODED: Record<string, string[]> = `
+  const legacyMarker = `${exportName}: Record<string, [number, number][][]> = `
+  const encodedIdx = text.indexOf(encodedMarker)
+  const legacyIdx = text.indexOf(legacyMarker)
+  const idx = encodedIdx >= 0 ? encodedIdx + encodedMarker.length : legacyIdx + legacyMarker.length
+  if (encodedIdx < 0 && legacyIdx < 0) {
     // 事故教训（2026-09-13）：这里曾经「解析失败就返回 {}」，随后一次写入把
     // 整份几何覆盖成只剩 1 条，123 条已上线几何丢失。宁可中止，也不能静默兜底。
-    throw new Error(`${outFile} 里找不到「${marker}」：文件可能被并发写坏，请先用 git 恢复后重跑`)
+    throw new Error(
+      `${outFile} 里找不到「${encodedMarker}」或「${legacyMarker}」：文件可能被并发写坏，请先用 git 恢复后重跑`,
+    )
   }
   try {
-    return JSON.parse(text.slice(idx + marker.length))
+    // 新格式的 JSON 在单行内，后面紧跟导出语句；旧格式 JSON 一直延伸到文件末尾。
+    // 旧文件存在数组尾逗号（合法 JS、非法 JSON），解析前统一去掉；
+    // polyline 字符集从 ASCII 63 起，字符串值内不会出现逗号，不会误删。
+    const start = idx
+    const end = encodedIdx >= 0 ? text.indexOf('\n', start) : -1
+    const jsonText = end >= 0 ? text.slice(start, end) : text.slice(start)
+    return JSON.parse(jsonText.replace(/,(\s*[}\]])/g, '$1'))
   } catch (error) {
     throw new Error(`${outFile} 解析失败（${error.message}）：文件可能写坏或不完整，请先用 git 恢复后重跑`)
   }
@@ -675,17 +694,70 @@ export function withFileLock(lockFile, fn, { timeoutMs = 120_000 } = {}) {
   }
 }
 
+/**
+ * Google Polyline 编码（precision 1e5）。
+ *
+ * 与 `src/features/curatedRoutes/polyline.ts` 的 `decodePolyline` 对应。
+ * 258 条路线、约 3.9 万点：原始数组约 910KB，编码后约 147KB。
+ *
+ * @param points [纬度, 经度] 数组
+ * @param precision 坐标精度（默认 1e5 = 5 位小数）
+ */
+export function encodePolyline(points, precision = 1e5) {
+  let lastLatitude = 0
+  let lastLongitude = 0
+  let encoded = ''
+  for (const [latitude, longitude] of points) {
+    const scaledLatitude = Math.round(latitude * precision)
+    const scaledLongitude = Math.round(longitude * precision)
+    encoded += encodePolylineValue(scaledLatitude - lastLatitude)
+    encoded += encodePolylineValue(scaledLongitude - lastLongitude)
+    lastLatitude = scaledLatitude
+    lastLongitude = scaledLongitude
+  }
+  return encoded
+}
+
+/** 编码一个有符号增量（zig-zag + varint） */
+function encodePolylineValue(value) {
+  let encodedValue = value < 0 ? ~(value << 1) : value << 1
+  let output = ''
+  while (encodedValue >= 0x20) {
+    output += String.fromCharCode((0x20 | (encodedValue & 0x1f)) + 63)
+    encodedValue >>= 5
+  }
+  output += String.fromCharCode(encodedValue + 63)
+  return output
+}
+
 /** 生成 tracks 数据文件内容（curate-route.mjs 复用同一模板，保证两脚本产出一致） */
 export function renderTracksFile(exportName, output) {
-  const tsBody = JSON.stringify(output, null, 0)
+  // 既有条目可能是新格式的编码字符串，也可能是旧格式的坐标数组；统一编码后再落盘
+  const encodedOutput = {}
+  for (const [id, tracks] of Object.entries(output)) {
+    encodedOutput[id] = tracks.map((track) =>
+      typeof track === 'string' ? track : encodePolyline(track),
+    )
+  }
+  const tsBody = JSON.stringify(encodedOutput, null, 0)
   return `/**
- * 精选路线几何数据（WGS-84，[纬度, 经度][] 数组，每条路线可为多段折线）。
+ * 精选路线几何数据（WGS-84，加载时解码为 [纬度, 经度][] 数组，每条路线可为多段折线）。
  *
  * 本文件为生成物：由 scripts/generate-curated-routes.mjs 从 OSM 路网拉取、
- * Dijkstra 选路 + 抽稀产出，勿手改；数据 © OpenStreetMap 贡献者（ODbL）。
- * 渲染时由调用方经 projectPoint 投影到底图坐标系。
+ * Dijkstra 选路 + 抽稀并做 Google Polyline 编码（precision 1e5，约 1m 精度），
+ * 勿手改；数据 © OpenStreetMap 贡献者（ODbL）。
+ * 编码把体积压到原始坐标数组的约 1/6；渲染时由调用方经 projectPoint 投影到底图坐标系。
  */
-export const ${exportName}: Record<string, [number, number][][]> = ${tsBody}
+import { decodePolyline } from '@/features/curatedRoutes/polyline'
+
+const ${exportName}_ENCODED: Record<string, string[]> = ${tsBody}
+
+export const ${exportName}: Record<string, [number, number][][]> = Object.fromEntries(
+  Object.entries(${exportName}_ENCODED).map(([id, tracks]) => [
+    id,
+    tracks.map((track) => decodePolyline(track)),
+  ]),
+)
 `
 }
 

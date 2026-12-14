@@ -532,6 +532,14 @@
   font-size: 14px;
 }
 
+/* 摘要已渲染、逐点记录仍在读取时的提示（大数据量活动首屏不白屏） */
+.activity-detail__records-loading {
+  margin: 20px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
 /* 深链兜底「仅本次查看」按钮（作者数据隐藏场景） */
 .activity-detail__peek-button {
   padding: 6px 14px;

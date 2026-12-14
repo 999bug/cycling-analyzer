@@ -12,7 +12,7 @@
 import type { Activity, ActivityRecord } from '@/types/activity'
 import { buildRideSummary } from '@/features/insights/rideSummary'
 import { buildRideInsights } from '@/features/insights/rideInsights'
-import type { DistanceUnit } from '@/features/settings/settings'
+import { METERS_PER_MILE, type DistanceUnit } from '@/features/settings/settings'
 import { formatDate } from '@/utils/format'
 
 /** 海拔剖面采样点数上限（控制 canvas 绘制与爬坡判定开销） */
@@ -220,7 +220,7 @@ export function buildShareData(
 function buildHeadlineLines(activity: Activity, unit: DistanceUnit): [string, string] {
   const distanceLine =
     activity.distance !== undefined && activity.distance > 0
-      ? `${formatMetricNumber(unit === 'mi' ? activity.distance / 1609.344 : activity.distance / 1000, 1)} ${unit === 'mi' ? 'mi' : 'km'}`
+      ? `${formatMetricNumber(unit === 'mi' ? activity.distance / METERS_PER_MILE : activity.distance / 1000, 1)} ${unit === 'mi' ? 'mi' : 'km'}`
       : undefined
   const climbLine =
     activity.elevationGain !== undefined && activity.elevationGain > 0
@@ -242,7 +242,7 @@ function metricDistance(meters: number | undefined, unit: DistanceUnit): string 
   if (meters === undefined || !Number.isFinite(meters) || meters <= 0) {
     return '—'
   }
-  const value = unit === 'mi' ? meters / 1609.344 : meters / 1000
+  const value = unit === 'mi' ? meters / METERS_PER_MILE : meters / 1000
   return formatMetricNumber(value, 1)
 }
 
@@ -589,7 +589,7 @@ function buildCaptions(
 ): ShareCaptions {
   const kmText =
     activity.distance !== undefined && activity.distance > 0
-      ? `${formatMetricNumber(unit === 'mi' ? activity.distance / 1609.344 : activity.distance / 1000, 1)}${unit === 'mi' ? ' mi' : ' 公里'}`
+      ? `${formatMetricNumber(unit === 'mi' ? activity.distance / METERS_PER_MILE : activity.distance / 1000, 1)}${unit === 'mi' ? ' mi' : ' 公里'}`
       : undefined
   const elevText =
     activity.elevationGain !== undefined && activity.elevationGain > 0

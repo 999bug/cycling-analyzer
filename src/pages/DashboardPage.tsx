@@ -6,18 +6,40 @@
  * 数据来自活动仓库 listAllSummaries，
  * 由 buildDashboardData 纯函数聚合，空数据时展示导入引导文案。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { buildDashboardData, type DashboardData } from '@/features/dashboard/statistics'
 import StatCards from '@/features/dashboard/StatCards'
-import TrendChart from '@/features/dashboard/TrendChart'
-import TrainingStatusSection from '@/features/dashboard/TrainingStatusSection'
 import RecentRidesSection from '@/features/dashboard/RecentRidesSection'
 import { DeferredMount } from '@/components/DeferredMount'
+import { SectionBoundary } from '@/components/SectionBoundary'
 import { useImportStore } from '@/stores/importStore'
 import { useUnits } from '@/hooks/useUnits'
 import { useActivityRepository } from '@/hooks/useActivityRepository'
 import { listCyclingSummaries } from '@/features/activity/cyclingScope'
 import '@/pages/DashboardPage.css'
+
+// 图表组件按需加载：两者都依赖 Recharts（约 123KB gzip），且都在首屏折叠线下。
+// DeferredMount 只延迟挂载、不延迟模块下载，故必须同时用 lazy 把下载推迟到
+// 进入视口；否则入口 chunk 仍会静态引入 Recharts，首屏白白多等一轮网络。
+const TrendChart = lazy(() => import('@/features/dashboard/TrendChart'))
+const TrainingStatusSection = lazy(
+  () => import('@/features/dashboard/TrainingStatusSection'),
+)
+
+/**
+ * 懒加载图表 chunk 下载期间的占位。
+ *
+ * 高度与 DeferredMount 占位一致，避免 chunk 到达后页面跳动。
+ */
+function ChartLoadingPlaceholder({
+  minHeight,
+  label,
+}: {
+  minHeight: number
+  label: string
+}) {
+  return <div className="deferred-mount" style={{ minHeight }} aria-label={label} />
+}
 
 /**
  * 仪表盘页面。
@@ -96,13 +118,31 @@ function DashboardPage() {
         <StatCards title="本月" summary={data.month} distanceUnit={distanceUnit} />
         <StatCards title="总计" summary={data.total} distanceUnit={distanceUnit} />
       </div>
-      {/* 趋势图与训练状态在首屏折叠线下：视口外不挂载，降低首屏渲染开销 */}
-      <DeferredMount minHeight={340} placeholderLabel="距离趋势图">
-        <TrendChart trends={data.trends} distanceUnit={distanceUnit} />
-      </DeferredMount>
-      <DeferredMount minHeight={360} placeholderLabel="训练状态">
-        <TrainingStatusSection />
-      </DeferredMount>
+      {/* 趋势图与训练状态在首屏折叠线下：视口外不挂载，降低首屏渲染开销。
+          图表 chunk 走运行时缓存（未预缓存），离线且从未看过图表时动态 import
+          会失败；SectionBoundary 把它限制在该区块内，不牵连同页其他内容。 */}
+      <SectionBoundary
+        scope="dashboard:trend-chart"
+        title="距离趋势图加载失败"
+        description="图表资源未能加载，联网后刷新页面即可恢复。"
+      >
+        <DeferredMount minHeight={340} placeholderLabel="距离趋势图">
+          <Suspense fallback={<ChartLoadingPlaceholder minHeight={340} label="距离趋势图" />}>
+            <TrendChart trends={data.trends} distanceUnit={distanceUnit} />
+          </Suspense>
+        </DeferredMount>
+      </SectionBoundary>
+      <SectionBoundary
+        scope="dashboard:training-status"
+        title="训练状态加载失败"
+        description="图表资源未能加载，联网后刷新页面即可恢复。"
+      >
+        <DeferredMount minHeight={360} placeholderLabel="训练状态">
+          <Suspense fallback={<ChartLoadingPlaceholder minHeight={360} label="训练状态" />}>
+            <TrainingStatusSection />
+          </Suspense>
+        </DeferredMount>
+      </SectionBoundary>
       <RecentRidesSection rides={data.recentActivities} distanceUnit={distanceUnit} />
     </>
   )

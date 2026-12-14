@@ -130,7 +130,13 @@ describe('仪表盘页面', () => {
     await repo.addActivities([makeActivity(0, new Date().toISOString(), 10000)])
     render(<DashboardPage />, { wrapper: MemoryRouter })
 
-    const chart = await screen.findByRole('img', { name: '每日骑行距离柱状图' })
+    // 图表组件已改为 lazy 动态 import：全量测试并行时 chunk 转换/加载可能超过
+    // Testing Library 默认 1s 超时，这里显式放宽，避免把资源竞争当成功能失败
+    const chart = await screen.findByRole(
+      'img',
+      { name: '每日骑行距离柱状图' },
+      { timeout: 5000 },
+    )
     expect(chart).toBeInTheDocument()
     expect(chart.querySelector('svg')).toBeInTheDocument()
 
