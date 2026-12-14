@@ -69,6 +69,7 @@ FIT Decoder → Normalizer → Calculator → Storage Repository → UI
 - 组件渲染测试用 MemoryRouter；页面数据加载支持注入；mock `getBoundingClientRect` 让 Recharts 正常渲染
 - 构建产物 `public/author-data/`、`dist/` gitignored，CI 重建；快照构建**默认跳过坏 FIT 并告警**（`::warning` 注解 + 清单，不阻塞整站发布），全部解析失败才中止；体积门禁 `npm run check:snapshot-size` 超限即阻断
 - **本地验证不要跑 `vite build`**（2026-09-11 用户确认：本地 dist 根本不用）：提交前的验证标准是 `npm run lint` + `npx tsc -b` + `npm run test` 全绿，构建由 CI 兜底；确需本地构建时（排查构建本身的问题）先把旧 dist 挪走再 build（见项目记忆 build-env.md）
+- **依赖安全 override（2.93.4 起）**：`package.json` 的 `overrides` 中 `glob` 14.0.6 是对 `workbox-build`（声明 `^11`）的强制升级，用于修复 Dependabot 的 glob 漏洞；另有 `minimatch@5.1.9` → `brace-expansion` 2.1.7 的嵌套 override。`npm ci` 已验证可用；升级 `vite-plugin-pwa` / `workbox-build` 时先确认其依赖已含修复版本，再移除对应 override。**不要直接跑 `npm audit fix`**：本机 npm 10.9.7 会在 arborist `edgesOut` 处报错，本次改用手工升级直接依赖 + `overrides`
 
 ## 提交规范
 

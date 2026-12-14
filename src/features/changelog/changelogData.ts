@@ -20,6 +20,14 @@ export interface ChangelogEntry {
 /** 版本更新日志（倒序：最新在前）。 */
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '2.93.4',
+    date: '2026-12-14',
+    features: [
+      '升级依赖修复安全漏洞：React Router、Vite、Vitest、ESLint 等升级到已修复版本，npm audit 由 25 项（含 1 项 critical）降为 0',
+      '修复 workbox 构建链路的 glob / minimatch / brace-expansion 等传递依赖问题；页面功能与使用方式不变',
+    ],
+  },
+  {
     version: '2.93.3',
     date: '2026-12-14',
     features: [
