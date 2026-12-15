@@ -5,6 +5,12 @@
 import type { CuratedRegionId, CuratedRoute } from '@/features/curatedRoutes/types'
 import { BEIJING_CURATED_ROUTES } from '@/features/curatedRoutes/beijing'
 import { NATIONAL_CURATED_ROUTES } from '@/features/curatedRoutes/national'
+import { HIDDEN_CURATED_ROUTE_IDS } from '@/features/curatedRoutes/hiddenRoutes'
+
+/** 过滤几何体检未通过、暂不展示的路线（名单见 hiddenRoutes.ts） */
+function visibleRoutesOf(routes: CuratedRoute[]): CuratedRoute[] {
+  return routes.filter((route) => !HIDDEN_CURATED_ROUTE_IDS.has(route.id))
+}
 
 /** 一个地区的精选路线集合 */
 export interface CuratedRegion {
@@ -13,14 +19,14 @@ export interface CuratedRegion {
   routes: CuratedRoute[]
 }
 
-/** 按地区 ID 过滤全国路线集合 */
+/** 按地区 ID 过滤全国路线集合（同时排除暂不展示的路线） */
 function nationalRoutesOf(region: CuratedRegionId): CuratedRoute[] {
-  return NATIONAL_CURATED_ROUTES.filter((route) => route.region === region)
+  return visibleRoutesOf(NATIONAL_CURATED_ROUTES.filter((route) => route.region === region))
 }
 
 /** 地区注册表（按展示顺序） */
 export const CURATED_REGIONS: CuratedRegion[] = [
-  { id: 'beijing', label: '北京', routes: BEIJING_CURATED_ROUTES },
+  { id: 'beijing', label: '北京', routes: visibleRoutesOf(BEIJING_CURATED_ROUTES) },
   { id: 'xian', label: '西安', routes: nationalRoutesOf('xian') },
   { id: 'hangzhou', label: '杭州', routes: nationalRoutesOf('hangzhou') },
   { id: 'taizhou', label: '台州', routes: nationalRoutesOf('taizhou') },

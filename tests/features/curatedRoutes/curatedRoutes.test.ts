@@ -12,6 +12,9 @@ import {
 } from '@/features/curatedRoutes'
 import { BEIJING_TRACKS } from '@/features/curatedRoutes/beijingTracks'
 import { NATIONAL_TRACKS } from '@/features/curatedRoutes/nationalTracks'
+import { BEIJING_CURATED_ROUTES } from '@/features/curatedRoutes/beijing'
+import { NATIONAL_CURATED_ROUTES } from '@/features/curatedRoutes/national'
+import { HIDDEN_CURATED_ROUTE_IDS } from '@/features/curatedRoutes/hiddenRoutes'
 import { sourceGradeLabel } from '@/features/curatedRoutes/types'
 import { haversineMeters } from '@/features/routes/routeGrouping'
 
@@ -435,6 +438,21 @@ describe('curatedRoutes 数据完整性', () => {
     expect(sourceGradeLabel('A')).toBe('官方口径')
     expect(sourceGradeLabel('B')).toBe('权威媒体')
     expect(sourceGradeLabel('C')).toBe('社区码表')
+  })
+
+  it('几何体检隐藏名单：条目都存在，且不出现在页面展示集合中', () => {
+    const allIds = new Set(
+      [...BEIJING_CURATED_ROUTES, ...NATIONAL_CURATED_ROUTES].map((route) => route.id),
+    )
+    for (const id of HIDDEN_CURATED_ROUTE_IDS) {
+      expect(allIds.has(id)).toBe(true)
+    }
+    const shownIds = new Set(ALL_CURATED_ROUTES.map((route) => route.id))
+    for (const id of HIDDEN_CURATED_ROUTE_IDS) {
+      expect(shownIds.has(id)).toBe(false)
+    }
+    // 数据文件仍保留全部路线，隐藏只是展示过滤，不丢数据
+    expect(ALL_CURATED_ROUTES.length + HIDDEN_CURATED_ROUTE_IDS.size).toBe(allIds.size)
   })
 
   it('长距离环线/往返路线必须标注 core 几何口径（路径线仅覆盖核心段）', () => {

@@ -20,6 +20,13 @@ export interface ChangelogEntry {
 /** 版本更新日志（倒序：最新在前）。 */
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '2.94.2',
+    date: '2026-12-15',
+    features: [
+      '热门路线暂时隐藏 88 条几何未通过体检的路线（锚点偏移、绕路或与申报口径不符），避免继续展示失真的示意线；路线数据仍保留，修复并通过体检后逐条恢复展示',
+    ],
+  },
+  {
     version: '2.94.1',
     date: '2026-12-15',
     features: [
