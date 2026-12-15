@@ -121,7 +121,7 @@ export const BEIJING_CURATED_ROUTES: CuratedRoute[] = [
     difficulty: 3,
     kind: 'climb',
     description:
-      '昌平东北部经典爬坡：从长陵沿安四路方向爬至解字石村，前段缓升热身、后段 5%+ 稳定输出，垭口视野开阔。',
+      '昌平东北部经典爬坡：从长陵沿安四路方向爬至解字石垭口，前段缓升热身、后段 5%+ 稳定输出，垭口视野开阔。',
     tips: '可与大庄科、慈母山一带串骑；冬季背阴处易结冰。',
     source: '野途网路线库（均坡 4.14%）',
     sourceGrade: 'B',
@@ -137,8 +137,8 @@ export const BEIJING_CURATED_ROUTES: CuratedRoute[] = [
     difficulty: 3,
     kind: 'climb',
     description:
-      '怀柔「小环线」核心坡：九渡河起经黄花城方向爬至四海镇，全程无明显平路缓冲，是京北爬坡量的试金石。',
-    tips: '坡度表分三段：前 14km 约 1.7%、中段 4.4km 约 6.1%、末段 3.3km 约 4.8%；四海镇可补给。',
+      '怀柔「小环线」核心坡：九渡河起经黄花城方向爬至四海垭口（四海镇前），全程无明显平路缓冲，是京北爬坡量的试金石。',
+    tips: '坡度表分三段：前 14km 约 1.7%、中段 4.4km 约 6.1%、末段 3.3km 约 4.8%；翻过垭口后继续约 8km 到四海镇可补给。',
     source: '社区坡度表 + 财经网骑游报道双源印证',
     sourceGrade: 'C',
     tracks: BEIJING_TRACKS.sh ?? [],

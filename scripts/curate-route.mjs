@@ -20,7 +20,8 @@
  *   source       { text, grade: 'A'|'B'|'C' }，必填
  *   desc/tips    描述与骑行提示，必填
  *   entryId      数据条目 ID 覆盖（默认 <entryPrefix>-<id>）
- *   geometryScope 强制 'full'|'core'（默认按线长/申报比例自动判定：<0.8 记 core）
+ *   geometryScope 强制 'full'|'core'（默认 full；比例 <0.8 且未显式指定 core 时中止，
+ *                 避免把缺失路段静默降级成「核心段」）
  *   loop         true 时终点自动回连起点（环线，锚点序列首尾都给或只给一次均可）
  *
  * --dry：只写 .tmp/curate/<id>/（预览/报告/建议的数据条目与测试补丁），不动 src 与测试。
@@ -87,8 +88,9 @@ const specArg = argOf('--spec')
 const DRY = args.includes('--dry')
 const FORCE = args.includes('--force')
 const REFETCH = args.includes('--refetch')
+const ALLOW_RATIO = args.includes('--allow-ratio')
 if (!specArg) {
-  console.error('用法：node scripts/curate-route.mjs --spec <spec.json 路径或内联 JSON> [--dry] [--force]')
+  console.error('用法：node scripts/curate-route.mjs --spec <spec.json 路径或内联 JSON> [--dry] [--force] [--allow-ratio]')
   process.exit(1)
 }
 const spec = JSON.parse(
@@ -562,12 +564,31 @@ async function estimateElevationGain(line) {
 const simplified = simplify(chosen.coords, 12)
 const drawnKm = lineLength(simplified) / 1000
 const ratio = drawnKm / spec.declaredKm
-const geometryScope = spec.geometryScope ?? (ratio < 0.8 ? 'core' : 'full')
+// 不再按比例自动降级 core：缺失路段若被静默标成「核心段」，会以合法面貌混入数据。
+// 确属长距离环线/往返的核心段，必须在需求单显式写 geometryScope: 'core'。
+const geometryScope = spec.geometryScope ?? 'full'
 say('')
 say(`几何：${simplified.length} pts，${drawnKm.toFixed(2)}km，与申报 ${spec.declaredKm}km 比例 ${ratio.toFixed(2)}`)
-say(`geometryScope 自动判定：${geometryScope}${spec.geometryScope ? '（需求单指定）' : ''}`)
-if (geometryScope === 'full' && (ratio < 0.45 || ratio > 1.7)) {
-  say('⚠ 线长与申报量级偏差过大（full 容差 [0.45, 1.7]）——检查锚点是否绕路/申报口径是否含往返')
+say(`geometryScope：${geometryScope}${spec.geometryScope ? '（需求单指定）' : '（默认）'}`)
+if (!spec.geometryScope && ratio < 0.8) {
+  console.error(
+    `\n✗ 线长仅为申报里程的 ${(ratio * 100).toFixed(0)}%（比例 ${ratio.toFixed(2)}）：疑似锚点偏移或 OSM 路段缺失。` +
+      `\n  如确为长距离路线的核心段，请在需求单显式设置 geometryScope: 'core'；否则修正锚点后重跑。`,
+  )
+  process.exit(1)
+}
+if (geometryScope === 'full' && (ratio < 0.85 || ratio > 1.15) && !ALLOW_RATIO) {
+  console.error(
+    `\n✗ full 路线线长/申报比例 ${ratio.toFixed(2)} 超出 0.85–1.15：请检查锚点是否绕路、途经点是否造成折返。` +
+      `\n  若为已核实的官方口径差异，显式加 --allow-ratio 保留并在此记录原因。`,
+  )
+  process.exit(1)
+}
+if (geometryScope === 'full' && (ratio < 0.85 || ratio > 1.15)) {
+  say('⚠ 线长与申报比例偏离 0.85–1.15（已通过 --allow-ratio 放行）——请人工确认几何与口径')
+}
+if (geometryScope === 'core' && ratio >= 0.85) {
+  say('⚠ 已显式指定 core，但线长与申报比例 ≥0.85——检查是否应标为 full')
 }
 
 // 需求单 elevEstimate: true 时，用 SRTM 公开高程覆盖申报爬升（无权威来源时的兜底）
